@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { useApp } from "../shared/AppContext";
+import { plural } from "../shared/dates";
 import { Icon, type IconName } from "../shared/icons";
 import type { Route } from "../shared/route";
 import { SyncFooter } from "../sync/SyncFooter";
