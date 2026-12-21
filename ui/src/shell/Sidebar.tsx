@@ -79,7 +79,14 @@ export function Sidebar({ onNewBoard }: { onNewBoard: () => void }) {
               badge={
                 <span className="nav-count">
                   {board.open_tasks}
-                  <span className="visually-hidden"> открытых задач</span>
+                  <span className="visually-hidden">
+                    {plural(
+                      board.open_tasks,
+                      " открытая задача",
+                      " открытые задачи",
+                      " открытых задач",
+                    )}
+                  </span>
                 </span>
               }
             />
