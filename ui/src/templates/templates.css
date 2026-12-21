@@ -1,0 +1,146 @@
+.tpl {
+  display: flex;
+  gap: var(--space-5);
+  max-width: 1000px;
+  height: 100%;
+  margin: 0 auto;
+}
+
+.tpl-list {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 1px;
+  width: 200px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tpl-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  padding: 6px var(--space-2);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  text-align: left;
+  cursor: default;
+}
+
+.tpl-item:hover {
+  background: var(--border);
+}
+
+.tpl-item-active,
+.tpl-item-active:hover {
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.tpl-item-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tpl-badge {
+  color: var(--accent);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.tpl-editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.tpl-fields {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-4);
+}
+
+.tpl-name {
+  flex: 1;
+  margin-bottom: 0;
+}
+
+.tpl-default {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-bottom: 5px;
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.tpl-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.tpl-md {
+  min-height: 260px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.tpl-help {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.tpl-help summary {
+  cursor: default;
+}
+
+.tpl-help dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px var(--space-4);
+  margin: var(--space-1) 0 var(--space-2);
+}
+
+.tpl-help dl > div {
+  display: contents;
+}
+
+.tpl-help dt,
+.tpl-help dd {
+  margin: 0;
+}
+
+.tpl-help code {
+  padding: 0 4px;
+  background: var(--border);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  font: 12px var(--font-mono);
+}
+
+.tpl-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
+}
+
+.tpl-status {
+  flex: 1;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  text-align: right;
+}
+
+.tpl-delete {
+  color: var(--danger);
+}

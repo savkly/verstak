@@ -162,11 +162,44 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Чекбокс по идентификатору.
+    pub fn item(&self, id: ItemId) -> Result<ChecklistItem> {
+        let row = load_item(&self.conn, id)?;
+        Ok(ChecklistItem {
+            id,
+            task_id: row.task_id,
+            line: row.parsed.line,
+            text: row.parsed.text,
+            done: row.parsed.done,
+            due: row.parsed.due,
+        })
+    }
+
     /// Ставит или снимает галочку, меняя markdown задачи.
     pub fn set_item_done(&mut self, id: ItemId, done: bool, now: NaiveDateTime) -> Result<Task> {
+        self.edit_item(id, now, |item| item.done = done)
+    }
+
+    /// Меняет или убирает срок чекбокса, меняя markdown задачи.
+    pub fn set_item_due(
+        &mut self,
+        id: ItemId,
+        due: Option<Due>,
+        now: NaiveDateTime,
+    ) -> Result<Task> {
+        self.edit_item(id, now, |item| item.due = due)
+    }
+
+    fn edit_item(
+        &mut self,
+        id: ItemId,
+        now: NaiveDateTime,
+        edit: impl FnOnce(&mut ParsedItem),
+    ) -> Result<Task> {
         let tx = self.write_tx()?;
         let row = load_item(&tx, id)?;
-        let item = ParsedItem { done, ..row.parsed };
+        let mut item = row.parsed;
+        edit(&mut item);
         apply_to_body(&tx, row.task_id, id, &item, now)?;
         let task = load_task(&tx, row.task_id)?;
         tx.commit()?;

@@ -1,0 +1,318 @@
+/* Структура Crepe (без цветовой темы: цвета ниже — наши токены, обе темы). */
+@import "@milkdown/crepe/theme/common/prosemirror.css";
+@import "@milkdown/crepe/theme/common/reset.css";
+@import "@milkdown/crepe/theme/common/block-edit.css";
+@import "@milkdown/crepe/theme/common/code-mirror.css";
+@import "@milkdown/crepe/theme/common/cursor.css";
+@import "@milkdown/crepe/theme/common/link-tooltip.css";
+@import "@milkdown/crepe/theme/common/list-item.css";
+@import "@milkdown/crepe/theme/common/placeholder.css";
+@import "@milkdown/crepe/theme/common/toolbar.css";
+@import "@milkdown/crepe/theme/common/table.css";
+
+.verstak-editor {
+  position: relative;
+  width: 100%;
+  --code-string: var(--tape-text);
+  --code-number: var(--danger);
+  --code-type: color-mix(in srgb, var(--accent) 55%, var(--text));
+}
+
+.verstak-editor .milkdown {
+  --crepe-color-background: transparent;
+  --crepe-color-on-background: var(--text);
+  --crepe-color-surface: var(--overlay);
+  --crepe-color-surface-low: var(--surface-hover);
+  --crepe-color-on-surface: var(--text);
+  --crepe-color-on-surface-variant: var(--text-muted);
+  --crepe-color-outline: var(--text-muted);
+  --crepe-color-primary: var(--accent);
+  --crepe-color-secondary: var(--accent-soft);
+  --crepe-color-on-secondary: var(--text);
+  --crepe-color-inverse: var(--text);
+  --crepe-color-on-inverse: var(--bg);
+  --crepe-color-inline-code: var(--text);
+  --crepe-color-error: var(--danger);
+  --crepe-color-hover: var(--surface-hover);
+  --crepe-color-selected: var(--accent-soft);
+  --crepe-color-inline-area: var(--border);
+  --crepe-font-title: var(--font);
+  --crepe-font-default: var(--font);
+  --crepe-font-code: var(--font-mono);
+  --crepe-base-font-size: 15px;
+  --crepe-shadow-1: var(--shadow-card), 0 0 0 1px var(--border);
+  --crepe-shadow-2: var(--shadow-lift), 0 0 0 1px var(--border);
+
+  max-width: 720px;
+  margin: 0 auto;
+  background: transparent;
+  font-size: var(--text-md);
+}
+
+/* Колонка текста: слева и справа место под ручки блоков. */
+.verstak-editor .milkdown .ProseMirror {
+  padding: var(--space-3) var(--space-5) 30vh;
+  outline: none;
+  line-height: 1.6;
+}
+
+.verstak-editor .milkdown .ProseMirror > * + * {
+  margin-top: 2px;
+}
+
+.verstak-editor .milkdown .ProseMirror *::selection {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+/* Заголовки: спокойные, одним начертанием, без засечек. */
+.verstak-editor .milkdown .ProseMirror :is(h1, h2, h3, h4, h5, h6) {
+  font-family: var(--font);
+  font-weight: 650;
+  letter-spacing: -0.012em;
+  padding: 2px 0;
+}
+.verstak-editor .milkdown .ProseMirror h1 {
+  font-size: var(--text-xl);
+  line-height: 1.25;
+  margin-top: var(--space-5);
+}
+.verstak-editor .milkdown .ProseMirror h2 {
+  font-size: 1.375rem;
+  line-height: 1.3;
+  margin-top: var(--space-5);
+}
+.verstak-editor .milkdown .ProseMirror h3 {
+  font-size: var(--text-lg);
+  line-height: 1.35;
+  margin-top: var(--space-4);
+}
+.verstak-editor .milkdown .ProseMirror :is(h4, h5, h6) {
+  font-size: var(--text-md);
+  line-height: 1.4;
+  margin-top: var(--space-4);
+}
+
+.verstak-editor .milkdown .ProseMirror p {
+  padding: 3px 0;
+  line-height: 1.6;
+}
+
+.verstak-editor .milkdown .ProseMirror a {
+  color: var(--accent);
+  text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  text-underline-offset: 2px;
+}
+
+.verstak-editor .milkdown .ProseMirror code {
+  color: var(--text);
+  background: var(--accent-soft);
+  border-radius: var(--radius-sm);
+  padding: 1px 5px;
+  font-size: 0.875em;
+}
+
+.verstak-editor .milkdown .ProseMirror blockquote {
+  padding-left: var(--space-4);
+  color: var(--text-muted);
+}
+.verstak-editor .milkdown .ProseMirror blockquote::before {
+  width: 3px;
+  background: var(--border-strong);
+}
+
+.verstak-editor .milkdown .ProseMirror hr {
+  background-color: var(--border);
+}
+
+/* Списки и чекбоксы. */
+.verstak-editor .milkdown .milkdown-list-item-block li {
+  gap: 4px;
+}
+.verstak-editor .milkdown .milkdown-list-item-block li .label-wrapper {
+  height: 28px;
+  width: 24px;
+  color: var(--text-muted);
+}
+.verstak-editor .milkdown .milkdown-list-item-block li .label-wrapper .label {
+  height: 28px;
+  padding: 4px 0;
+  font-variant-numeric: tabular-nums;
+}
+.verstak-editor .milkdown .milkdown-list-item-block li .label-wrapper svg {
+  fill: var(--text-muted);
+}
+.verstak-editor .milkdown .milkdown-list-item-block li .label-wrapper .unchecked svg,
+.verstak-editor .milkdown .milkdown-list-item-block li .label-wrapper .checked svg {
+  width: 20px;
+  height: 20px;
+}
+.verstak-editor .milkdown .label-wrapper .unchecked .box {
+  fill: transparent;
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+  transition:
+    stroke var(--ease),
+    fill var(--ease);
+}
+.verstak-editor .milkdown .label-wrapper .unchecked:hover .box {
+  stroke: var(--accent);
+  fill: var(--accent-soft);
+}
+.verstak-editor .milkdown .label-wrapper .checked .box {
+  fill: var(--accent);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.verstak-editor .milkdown .label-wrapper .checked .tick {
+  fill: none;
+  stroke: var(--accent-text);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.verstak-editor .milkdown .label-wrapper .unchecked,
+.verstak-editor .milkdown .label-wrapper .checked {
+  cursor: pointer;
+}
+
+/* Выполненный пункт приглушён. */
+.verstak-editor
+  .milkdown
+  .milkdown-list-item-block:has(> li > .label-wrapper .checked)
+  > li
+  > .children
+  > .content-dom
+  > p {
+  color: var(--text-muted);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--text-muted) 55%, transparent);
+}
+
+/* Блок кода. */
+.verstak-editor .milkdown .milkdown-code-block {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  margin: var(--space-2) 0;
+  padding: var(--space-2) var(--space-3) var(--space-3);
+}
+.verstak-editor .milkdown .milkdown-code-block .cm-editor {
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+}
+.verstak-editor .milkdown .milkdown-code-block .cm-gutters {
+  background: transparent;
+  color: var(--text-muted);
+  border: none;
+}
+.verstak-editor .milkdown .milkdown-code-block .cm-activeLine,
+.verstak-editor .milkdown .milkdown-code-block .cm-activeLineGutter {
+  background: transparent;
+}
+.verstak-editor .milkdown .milkdown-code-block .cm-cursor {
+  border-left-color: var(--text);
+}
+.verstak-editor .milkdown .milkdown-code-block .cm-selectionBackground,
+.verstak-editor .milkdown .milkdown-code-block .cm-focused .cm-selectionBackground {
+  background: color-mix(in srgb, var(--accent) 28%, transparent) !important;
+}
+.verstak-editor .milkdown .milkdown-code-block .language-button {
+  border-radius: var(--radius-sm);
+}
+.verstak-editor .milkdown .milkdown-code-block .list-wrapper {
+  background: var(--overlay);
+  border-radius: var(--radius-md);
+}
+
+/* Таблицы. */
+.verstak-editor .milkdown .milkdown-table-block table {
+  border-collapse: collapse;
+}
+.verstak-editor .milkdown .milkdown-table-block :is(th, td) {
+  border: 1px solid var(--border);
+  padding: 5px 12px;
+}
+.verstak-editor .milkdown .milkdown-table-block th {
+  background: var(--bg-mat);
+  font-weight: 600;
+}
+
+/* Меню «/», панель выделения, ссылка: компактные плавающие карточки. */
+.verstak-editor
+  .milkdown
+  :is(.milkdown-slash-menu, .milkdown-toolbar, .milkdown-link-preview, .milkdown-link-edit) {
+  background: var(--overlay);
+  border-radius: var(--radius-md);
+  box-shadow:
+    var(--shadow-lift),
+    0 0 0 1px var(--border);
+}
+.verstak-editor .milkdown .milkdown-slash-menu .tab-group {
+  padding: var(--space-2) var(--space-2) 0;
+  border-bottom-color: var(--border);
+}
+.verstak-editor .milkdown .milkdown-slash-menu .tab-group ul {
+  padding: var(--space-1) var(--space-1);
+  gap: var(--space-1);
+}
+.verstak-editor .milkdown .milkdown-slash-menu .tab-group ul li {
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-sm);
+  border-radius: var(--radius-sm);
+}
+.verstak-editor .milkdown .milkdown-slash-menu .menu-groups {
+  padding: 0 var(--space-2) var(--space-2);
+  max-height: 340px;
+}
+.verstak-editor .milkdown .milkdown-slash-menu .menu-groups .menu-group h6 {
+  padding: var(--space-3) var(--space-2) var(--space-1);
+  font-size: var(--text-xs);
+  letter-spacing: 0.04em;
+}
+.verstak-editor .milkdown .milkdown-slash-menu .menu-groups .menu-group li {
+  min-width: 220px;
+  padding: 6px var(--space-2);
+  gap: var(--space-3);
+  border-radius: var(--radius-sm);
+}
+.verstak-editor .milkdown .milkdown-slash-menu .menu-groups .menu-group li svg {
+  width: 20px;
+  height: 20px;
+}
+.verstak-editor .milkdown .milkdown-slash-menu .menu-groups .menu-group li > span {
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.verstak-editor .milkdown .milkdown-slash-menu .menu-groups .menu-group li.active,
+.verstak-editor .milkdown .milkdown-slash-menu .menu-groups .menu-group li.hover {
+  background: var(--accent-soft);
+}
+.verstak-editor .milkdown .milkdown-toolbar .toolbar-item {
+  width: 28px;
+  height: 28px;
+  margin: var(--space-1);
+  padding: 2px;
+}
+.verstak-editor .milkdown .milkdown-toolbar .toolbar-item svg {
+  width: 24px;
+  height: 24px;
+}
+.verstak-editor .milkdown .milkdown-toolbar .divider {
+  margin: 8px 4px;
+  background: var(--border);
+}
+.verstak-editor .milkdown .milkdown-block-handle .operation-item svg {
+  fill: var(--text-muted);
+}
+
+.verstak-editor .milkdown .crepe-placeholder::before {
+  color: var(--text-muted);
+  opacity: 0.8;
+}
+
+/* Фокус виден курсором; рамка вокруг всего документа не нужна. */
+.verstak-editor .milkdown .ProseMirror:focus-visible {
+  box-shadow: none;
+}

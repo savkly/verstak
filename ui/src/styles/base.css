@@ -39,3 +39,30 @@ textarea {
     transition-duration: 0.01ms !important;
   }
 }
+
+.app {
+  display: flex;
+  height: 100%;
+}
+
+.app-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
+button {
+  font-family: inherit;
+}
+
+/* Приложение, а не страница: текст не выделяется случайно. */
+body {
+  overflow: hidden;
+  user-select: none;
+}
+
+input,
+textarea,
+[contenteditable] {
+  user-select: text;
+}

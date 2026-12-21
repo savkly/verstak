@@ -1,0 +1,36 @@
+.tape {
+  display: inline-block;
+  padding: 1px var(--space-2);
+  background: var(--tape);
+  color: var(--tape-text);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.tape-late {
+  background: var(--tape-late);
+  color: var(--tape-late-text);
+}
+
+/* Лента: рваные края и лёгкий наклон, как у настоящего скотча. */
+.tape-strip {
+  padding: 1px 10px;
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    calc(100% - 3px) 25%,
+    100% 50%,
+    calc(100% - 3px) 75%,
+    100% 100%,
+    0 100%,
+    3px 75%,
+    0 50%,
+    3px 25%
+  );
+}
+
+.tape-inline {
+  border-radius: var(--radius-sm);
+}

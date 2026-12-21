@@ -69,7 +69,7 @@ impl<'de> Deserialize<'de> for Due {
 
 /// Разбирает срок, написанный человеком; вся строка должна быть сроком.
 ///
-/// Понимает ISO, `сегодня`, `завтра`, `послезавтра`, дни недели (`пт`, `в пятницу` — ближайшая
+/// Понимает ISO, `сегодня`, `завтра`, `послезавтра`, `вчера`, `позавчера`, дни недели (`пт`, `в пятницу` — ближайшая
 /// будущая), `25.12`, `25.12.2026`, `25 декабря`, `через 3 дня`, `через неделю`, и время после
 /// даты: `15:00`, `в 15:00`, `в 15`. Дата без года — ближайшая не прошедшая. Только время — сегодня.
 pub fn parse_human(input: &str, today: NaiveDate) -> Option<Due> {
@@ -181,6 +181,8 @@ fn single(word: &str, today: NaiveDate) -> Option<NaiveDate> {
         "сегодня" => Some(today),
         "завтра" => today.checked_add_days(Days::new(1)),
         "послезавтра" => today.checked_add_days(Days::new(2)),
+        "вчера" => today.checked_sub_days(Days::new(1)),
+        "позавчера" => today.checked_sub_days(Days::new(2)),
         _ => weekday(word, today)
             .or_else(|| parse_iso_date(word))
             .or_else(|| dotted(word.strip_suffix('.').unwrap_or(word), today)),
@@ -348,6 +350,8 @@ mod tests {
         assert_eq!(p("сегодня"), Some(due(2026, 12, 21, None)));
         assert_eq!(p("завтра"), Some(due(2026, 12, 22, None)));
         assert_eq!(p("послезавтра"), Some(due(2026, 12, 23, None)));
+        assert_eq!(p("вчера"), Some(due(2026, 12, 20, None)));
+        assert_eq!(p("позавчера"), Some(due(2026, 12, 19, None)));
         assert_eq!(p("  @ЗАВТРА   "), Some(due(2026, 12, 22, None)));
     }
 

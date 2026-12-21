@@ -12,7 +12,6 @@ path = "src/main.rs"
 [dependencies]
 verstak-core.workspace = true
 verstak-macos.workspace = true
-anyhow.workspace = true
 chrono.workspace = true
 clap.workspace = true
 serde.workspace = true

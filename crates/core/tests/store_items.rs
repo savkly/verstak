@@ -410,3 +410,34 @@ fn apply_remote_requires_link() {
     };
     assert!(store.apply_remote(item, &remote, now()).is_err());
 }
+
+#[test]
+fn item_due_is_set_and_cleared_in_markdown() {
+    let mut store = Store::open_in_memory().unwrap();
+    let board = store.create_board("Работа", &[]).unwrap();
+    let column_id = store.board_view(board.id).unwrap().columns[0].column.id;
+    let task = store
+        .create_task(
+            &NewTask {
+                column_id,
+                title: "Отчёт".into(),
+                body: "- [ ] **Цифры**\n- [ ] Текст\n".into(),
+                event_key: None,
+            },
+            now(),
+        )
+        .unwrap();
+    let id = store.items(task.id).unwrap()[0].id;
+    let due = "2026-12-25 15:00".parse().unwrap();
+
+    let task = store.set_item_due(id, Some(due), now()).unwrap();
+    assert_eq!(
+        task.body,
+        "- [ ] **Цифры** @2026-12-25 15:00\n- [ ] Текст\n"
+    );
+    assert_eq!(store.item(id).unwrap().due, Some(due));
+
+    let task = store.set_item_due(id, None, now()).unwrap();
+    assert_eq!(task.body, "- [ ] **Цифры**\n- [ ] Текст\n");
+    assert!(store.item(ItemId(999)).is_err());
+}
