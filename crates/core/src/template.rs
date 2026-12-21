@@ -44,7 +44,11 @@ pub fn render(template: &str, context: &TemplateContext<'_>) -> String {
             continue;
         }
         match substitute(inner, context) {
-            Some(value) => out.push_str(&value),
+            Some(Value::Inline(value)) => out.push_str(&escape_inline(&value, at_line_start(&out))),
+            Some(Value::Block(value)) => {
+                push_block(&mut out, &value, after[close + 2..].chars().next())
+            }
+            Some(Value::Plain(value)) => out.push_str(&value),
             None => {
                 out.push_str("{{");
                 out.push_str(inner);
@@ -57,7 +61,7 @@ pub fn render(template: &str, context: &TemplateContext<'_>) -> String {
     out
 }
 
-fn substitute(inner: &str, context: &TemplateContext<'_>) -> Option<String> {
+fn substitute(inner: &str, context: &TemplateContext<'_>) -> Option<Value> {
     let key: String = inner
         .chars()
         .filter(|c| !c.is_whitespace())
@@ -67,16 +71,24 @@ fn substitute(inner: &str, context: &TemplateContext<'_>) -> Option<String> {
     let event = context.event;
     let start = event.map_or(context.now, |e| e.start);
     let field = |value: Option<&String>| value.cloned().unwrap_or_default();
-    Some(match key.as_str() {
-        "дата" => start.date().format("%Y-%m-%d").to_string(),
-        "время" if event.is_some_and(|e| e.all_day) => String::new(),
-        "время" => start.format("%H:%M").to_string(),
-        "доска" => context.board.to_string(),
-        "название" => context.title.to_string(),
-        "место" => event.map(|e| field(e.location.as_ref()))?,
-        "ссылка" => event.map(|e| field(e.url.as_ref()))?,
-        "описание" => event.map(|e| field(e.notes.as_ref()))?,
-        "участники" => event.map(|e| e.attendees.join(", "))?,
+    // Поля встречи приходят снаружи: однострочные не должны ломать строку, описание — цитата.
+    let inline = |text: String| Some(Value::Inline(text));
+    if let Some(e) = event {
+        match key.as_str() {
+            "место" => return inline(field(e.location.as_ref())),
+            "ссылка" => return inline(field(e.url.as_ref())),
+            "описание" => return Some(Value::Block(field(e.notes.as_ref()))),
+            "участники" => return inline(e.attendees.join(", ")),
+            _ => {}
+        }
+    }
+    let plain = |text: String| Some(Value::Plain(text));
+    match key.as_str() {
+        "дата" => plain(start.date().format("%Y-%m-%d").to_string()),
+        "время" if event.is_some_and(|e| e.all_day) => plain(String::new()),
+        "время" => plain(start.format("%H:%M").to_string()),
+        "доска" => inline(context.board.to_string()),
+        "название" => inline(context.title.to_string()),
         other => {
             let offset = other.strip_prefix("дата")?;
             let sign = offset.chars().next()?;
@@ -86,9 +98,80 @@ fn substitute(inner: &str, context: &TemplateContext<'_>) -> Option<String> {
                 '-' => start.date().checked_sub_days(Days::new(days)),
                 _ => None,
             }?;
-            date.format("%Y-%m-%d").to_string()
+            plain(date.format("%Y-%m-%d").to_string())
         }
-    })
+    }
+}
+
+/// Подставляемое значение и то, как его обезопасить.
+enum Value {
+    /// Наше собственное: дата и время.
+    Plain(String),
+    /// Однострочное чужое поле.
+    Inline(String),
+    /// Многострочное чужое поле: цитата.
+    Block(String),
+}
+
+fn at_line_start(out: &str) -> bool {
+    out.is_empty() || out.ends_with('\n')
+}
+
+/// Однострочное чужое значение: одна строка, без чекбоксов, ограждений и сроков.
+fn escape_inline(value: &str, line_start: bool) -> String {
+    let flat = one_line(value);
+    let mut out = String::with_capacity(flat.len() + 2);
+    let mut prev_blank = true;
+    for ch in flat.chars() {
+        // `@` в начале слова мог бы стать сроком чекбокса.
+        if ch == '@' && prev_blank {
+            out.push('\\');
+        }
+        prev_blank = ch.is_whitespace();
+        out.push(ch);
+    }
+    if line_start {
+        let digits = out.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 && matches!(out.as_bytes().get(digits), Some(b'.' | b')')) {
+            out.insert(digits, '\\');
+        } else if out.starts_with(['-', '*', '+', '#', '>', '`', '~', '=', '|', '[']) {
+            out.insert(0, '\\');
+        }
+    }
+    out
+}
+
+/// Вставляет многострочное значение цитатой на отдельных строках.
+fn push_block(out: &mut String, value: &str, next: Option<char>) {
+    let quoted = quote(value);
+    if quoted.is_empty() {
+        return;
+    }
+    if !at_line_start(out) {
+        out.push('\n');
+    }
+    out.push_str(&quoted);
+    if next.is_some_and(|c| c != '\n' && c != '\r') {
+        out.push('\n');
+    }
+}
+
+/// Каждая строка текста — цитата `> `: так внешний текст не становится чекбоксом, сроком или
+/// блоком кода. Заканчивается переводом строки; пустой текст даёт пустую строку.
+pub(crate) fn quote(text: &str) -> String {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    if text.trim().is_empty() {
+        return String::new();
+    }
+    let mut out = String::new();
+    for line in text.trim_end().lines() {
+        if line.trim().is_empty() {
+            out.push_str(">\n");
+        } else {
+            out.push_str(&format!("> {line}\n"));
+        }
+    }
+    out
 }
 
 /// Содержимое задачи из встречи, если у доски нет шаблона по умолчанию.
@@ -107,21 +190,10 @@ pub fn event_body(event: &CalendarEvent) -> String {
     field("Участники", &event.attendees.join(", "));
     field("Ссылка", event.url.as_deref().unwrap_or(""));
 
-    let notes = event
-        .notes
-        .as_deref()
-        .unwrap_or("")
-        .replace("\r\n", "\n")
-        .replace('\r', "\n");
-    if !notes.trim().is_empty() {
+    let quoted = quote(event.notes.as_deref().unwrap_or(""));
+    if !quoted.is_empty() {
         out.push('\n');
-        for line in notes.trim_end().lines() {
-            if line.trim().is_empty() {
-                out.push_str(">\n");
-            } else {
-                out.push_str(&format!("> {line}\n"));
-            }
-        }
+        out.push_str(&quoted);
     }
     out.push_str("\n## Повестка\n\n\n## Договорённости\n\n\n");
     let start = if event.all_day {
@@ -281,8 +353,51 @@ mod tests {
         };
         assert_eq!(
             render("{{название}}|{{описание}}", &c),
-            "{{доска}}|{{доска}}"
+            "{{доска}}|\n> {{доска}}\n"
         );
+    }
+
+    #[test]
+    fn description_is_quoted_everywhere() {
+        let mut e = event();
+        e.notes = Some("- [ ] задача @2026-12-30\n```\nкод\r\n\nконец @завтра".into());
+        let c = ctx(Some(&e));
+        let at_start = render("{{описание}}", &c);
+        assert_eq!(
+            at_start,
+            "> - [ ] задача @2026-12-30\n> ```\n> код\n>\n> конец @завтра\n"
+        );
+        assert!(parse(&at_start).is_empty());
+        let mid = render("Описание: {{описание}} и всё\n- [ ] своя @2026-12-31", &c);
+        assert!(mid.starts_with("Описание: \n> - [ ] задача"), "{mid}");
+        // Незакрытое ограждение внутри цитаты не съедает чекбоксы шаблона.
+        let items = parse(&mid);
+        assert_eq!(items.len(), 1, "{mid}");
+        assert_eq!(items[0].text, "своя");
+        e.notes = None;
+        assert_eq!(render("[{{описание}}]", &ctx(Some(&e))), "[]");
+    }
+
+    #[test]
+    fn single_line_fields_cannot_make_checkboxes_or_dues() {
+        let mut e = event();
+        e.location = Some("- [ ] x\nвторая @2026-12-30".into());
+        e.url = Some("```\nurl".into());
+        e.attendees = vec!["@завтра".into(), "1. a".into()];
+        let c = TemplateContext {
+            title: "- [ ] t",
+            ..ctx(Some(&e))
+        };
+        let out = render(
+            "{{место}}\n{{ссылка}}\n{{участники}}\n{{название}}\n- [ ] ехать: {{место}}",
+            &c,
+        );
+        assert_eq!(out.lines().count(), 5, "{out}");
+        let items = parse(&out);
+        assert_eq!(items.len(), 1, "{out}");
+        assert_eq!(items[0].due, None, "{out}");
+        assert!(items[0].text.contains("\\@2026-12-30"), "{out}");
+        assert!(out.contains("\\@завтра"), "{out}");
     }
 
     #[test]

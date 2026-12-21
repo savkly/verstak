@@ -25,6 +25,7 @@ impl Store {
              FROM items i JOIN tasks t ON t.id = i.task_id
              JOIN columns c ON c.id = t.column_id JOIN boards b ON b.id = c.board_id
              WHERE i.reminder_id IS NOT NULL OR i.due_date IS NOT NULL
+                   OR i.suppressed_due IS NOT NULL
              ORDER BY i.id",
         )?;
         let rows = stmt.query_map([], |r| {

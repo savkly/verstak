@@ -183,7 +183,7 @@ fn single(word: &str, today: NaiveDate) -> Option<NaiveDate> {
         "послезавтра" => today.checked_add_days(Days::new(2)),
         _ => weekday(word, today)
             .or_else(|| parse_iso_date(word))
-            .or_else(|| dotted(word, today)),
+            .or_else(|| dotted(word.strip_suffix('.').unwrap_or(word), today)),
     }
 }
 
@@ -380,6 +380,10 @@ mod tests {
         assert_eq!(p("21.12"), Some(due(2026, 12, 21, None)));
         assert_eq!(p("20.12"), Some(due(2027, 12, 20, None)));
         assert_eq!(p("25.12.2027"), Some(due(2027, 12, 25, None)));
+        assert_eq!(p("21.12."), Some(due(2026, 12, 21, None)));
+        assert_eq!(p("25.12.2027."), Some(due(2027, 12, 25, None)));
+        assert_eq!(p("21.12. 15:00"), Some(due(2026, 12, 21, Some((15, 0)))));
+        assert_eq!(p("."), None);
     }
 
     #[test]

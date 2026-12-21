@@ -19,9 +19,14 @@ pub enum SyncAction {
     Pull(ReminderState),
     /// Стороны изменились одинаково: обновить только снимок.
     Refresh,
+    /// Изменились обе стороны по-разному: итог слияния по полям — в напоминание и в markdown.
+    Merge(ReminderState),
+    /// Чекбокс без связи и без срока: забыть подавленный срок, чтобы тот же срок снова работал.
+    ClearSuppressed,
     /// Удалить напоминание и отвязать чекбокс.
     Delete,
-    /// Напоминание удалил пользователь: отвязать и не создавать, пока срок тот же.
+    /// Напоминание удалил пользователь: отвязать; параметр — последний согласованный срок,
+    /// при котором новое напоминание не создаётся.
     Unlink(Option<Due>),
 }
 
@@ -32,6 +37,9 @@ pub enum SyncAction {
 pub fn plan(item: &SyncItem, remote: Option<&ReminderState>) -> SyncAction {
     let local = &item.local;
     let Some(link) = &item.link else {
+        if local.due.is_none() && item.suppressed_due.is_some() {
+            return SyncAction::ClearSuppressed;
+        }
         let skip = local.due.is_none()
             || local.done
             || local.title.trim().is_empty()
@@ -43,7 +51,7 @@ pub fn plan(item: &SyncItem, remote: Option<&ReminderState>) -> SyncAction {
         };
     };
     let Some(remote) = remote else {
-        return SyncAction::Unlink(local.due);
+        return SyncAction::Unlink(link.synced.due);
     };
     let snapshot = &link.synced;
     // Срок убрали здесь, а в снимке он был: напоминание больше не нужно. Если в снимке срока
@@ -56,7 +64,19 @@ pub fn plan(item: &SyncItem, remote: Option<&ReminderState>) -> SyncAction {
         (true, false) => SyncAction::Push,
         (false, true) => SyncAction::Pull(remote.clone()),
         (true, true) if local == remote => SyncAction::Refresh,
-        (true, true) => SyncAction::Push,
+        (true, true) => SyncAction::Merge(merge(local, remote, snapshot)),
+    }
+}
+
+/// Слияние по полям: поле берём у стороны, которая его меняла; меняли обе — локальное.
+fn merge(local: &ReminderState, remote: &ReminderState, snapshot: &ReminderState) -> ReminderState {
+    fn pick<T: Clone + PartialEq>(local: &T, remote: &T, snapshot: &T) -> T {
+        if local != snapshot { local } else { remote }.clone()
+    }
+    ReminderState {
+        title: pick(&local.title, &remote.title, &snapshot.title),
+        due: pick(&local.due, &remote.due, &snapshot.due),
+        done: pick(&local.done, &remote.done, &snapshot.done),
     }
 }
 
@@ -109,14 +129,29 @@ fn sync_item(
         Some(link) => gateway.fetch(&link.reminder_id)?,
         None => None,
     };
-    execute(
-        store,
-        gateway,
-        item,
-        plan(item, remote.as_ref()),
-        now,
-        report,
-    )
+    let action = plan(item, remote.as_ref());
+    let unlinked = match &action {
+        SyncAction::Unlink(suppressed) => Some(*suppressed),
+        _ => None,
+    };
+    execute(store, gateway, item, action, now, report)?;
+    if let Some(suppressed) = unlinked {
+        // Срок успели поменять, пока напоминание было удалено: новое создаём сразу.
+        let mut unlinked_item = item.clone();
+        unlinked_item.link = None;
+        unlinked_item.suppressed_due = suppressed;
+        if plan(&unlinked_item, None) == SyncAction::Create {
+            execute(
+                store,
+                gateway,
+                &unlinked_item,
+                SyncAction::Create,
+                now,
+                report,
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// Выполняет решение и сразу сохраняет результат, чтобы сбой дальше не терял сделанное.
@@ -157,6 +192,23 @@ fn execute(
                 store.link_reminder(item.id, id, &item.local)?;
             }
         }
+        SyncAction::Merge(merged) => {
+            if let Some(id) = reminder_id {
+                if merged != item.local {
+                    if remote_differs(gateway, id, &merged)? {
+                        gateway.update(id, &merged)?;
+                        report.pushed += 1;
+                    }
+                    store.apply_remote(item.id, &merged, now)?;
+                    report.pulled += 1;
+                } else {
+                    gateway.update(id, &merged)?;
+                    store.link_reminder(item.id, id, &merged)?;
+                    report.pushed += 1;
+                }
+            }
+        }
+        SyncAction::ClearSuppressed => store.unlink_reminder(item.id, None)?,
         SyncAction::Delete => {
             if let Some(id) = reminder_id {
                 gateway.delete(id)?;
@@ -170,6 +222,11 @@ fn execute(
         }
     }
     Ok(())
+}
+
+/// Отличается ли напоминание от `state` (читаем заново: слияние решали по прошлому чтению).
+fn remote_differs(gateway: &dyn ReminderGateway, id: &str, state: &ReminderState) -> Result<bool> {
+    Ok(gateway.fetch(id)?.as_ref() != Some(state))
 }
 
 #[cfg(test)]
@@ -260,28 +317,55 @@ mod tests {
             plan(&item(changed.clone(), Some(s.clone())), Some(&changed)),
             SyncAction::Refresh
         );
-        // Обе изменились по-разному → побеждает локальное.
+        // Обе изменились по-разному → слияние по полям: заголовок локальный, галочка удалённая.
         let other = state("c", Some("2026-12-25"), true);
         assert_eq!(
             plan(&item(changed, Some(s.clone())), Some(&other)),
-            SyncAction::Push
+            SyncAction::Merge(state("b", Some("2026-12-25"), true))
+        );
+        // Одно и то же поле с обеих сторон → локальное.
+        let l = state("локально", Some("2026-12-25"), false);
+        let r = state("удалённо", Some("2026-12-25"), false);
+        assert_eq!(
+            plan(&item(l.clone(), Some(s.clone())), Some(&r)),
+            SyncAction::Merge(l)
+        );
+        // Выполнили здесь, переименовали там.
+        let l = state("a", Some("2026-12-25"), true);
+        let r = state("новое", Some("2026-12-25"), false);
+        assert_eq!(
+            plan(&item(l, Some(s)), Some(&r)),
+            SyncAction::Merge(state("новое", Some("2026-12-25"), true))
         );
     }
 
     #[test]
-    fn linked_deleted_remotely_unlinks_with_current_due() {
+    fn linked_deleted_remotely_unlinks_with_synced_due() {
         let s = base();
         assert_eq!(
             plan(&item(s.clone(), Some(s.clone())), None),
             SyncAction::Unlink(due("2026-12-25"))
         );
+        // Локальный срок уже другой: подавляется согласованный, а не текущий.
         let moved = state("a", Some("2026-12-30"), false);
         assert_eq!(
             plan(&item(moved, Some(s.clone())), None),
-            SyncAction::Unlink(due("2026-12-30"))
+            SyncAction::Unlink(due("2026-12-25"))
         );
         let none = state("a", None, false);
-        assert_eq!(plan(&item(none, Some(s)), None), SyncAction::Unlink(None));
+        assert_eq!(
+            plan(&item(none, Some(s)), None),
+            SyncAction::Unlink(due("2026-12-25"))
+        );
+    }
+
+    #[test]
+    fn suppressed_is_cleared_when_due_is_removed() {
+        let mut it = item(state("a", None, false), None);
+        it.suppressed_due = due("2026-12-25");
+        assert_eq!(plan(&it, None), SyncAction::ClearSuppressed);
+        it.suppressed_due = None;
+        assert_eq!(plan(&it, None), SyncAction::Noop);
     }
 
     #[test]

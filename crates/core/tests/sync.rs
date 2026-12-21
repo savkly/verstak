@@ -377,3 +377,81 @@ fn concurrent_sync_returns_empty_report() {
     drop(held);
     assert_eq!(sync(&mut second, &gateway, now()).unwrap().created, 1);
 }
+
+#[test]
+fn merge_rename_here_and_done_there_keeps_both() {
+    let mut w = world();
+    let t = w.task("- [ ] **a** @2026-12-25\n");
+    w.sync();
+    let (id, _) = w.gateway.only();
+    w.gateway.set(&id, |r| r.done = true);
+    w.set_body(t.id, "- [ ] **b** @2026-12-25\n");
+    w.sync();
+    let (_, r) = w.gateway.only();
+    assert_eq!((r.title.as_str(), r.done), ("b", true));
+    assert_eq!(w.body(t.id), "- [x] **b** @2026-12-25\n");
+    w.assert_quiet();
+}
+
+#[test]
+fn merge_done_here_and_rename_there_keeps_both_and_markup() {
+    let mut w = world();
+    let t = w.task("- [ ] **a** x @2026-12-25\n");
+    w.sync();
+    let (id, _) = w.gateway.only();
+    w.gateway.set(&id, |r| r.title = "новое".into());
+    w.set_body(t.id, "- [x] **a** x @2026-12-25\n");
+    w.sync();
+    let (_, r) = w.gateway.only();
+    assert_eq!((r.title.as_str(), r.done), ("новое", true));
+    assert_eq!(w.body(t.id), "- [x] новое @2026-12-25\n");
+    w.assert_quiet();
+}
+
+#[test]
+fn merge_local_title_keeps_markup_and_takes_remote_due() {
+    let mut w = world();
+    let t = w.task("- [ ] **a** @2026-12-25\n");
+    w.sync();
+    let (id, _) = w.gateway.only();
+    w.gateway.set(&id, |r| r.due = due("2026-12-30 09:00"));
+    w.set_body(t.id, "- [ ] **b** @2026-12-25\n");
+    w.sync();
+    assert_eq!(w.body(t.id), "- [ ] **b** @2026-12-30 09:00\n");
+    assert_eq!(w.gateway.only().1.due, due("2026-12-30 09:00"));
+    w.assert_quiet();
+}
+
+#[test]
+fn user_deleted_reminder_and_changed_due_recreates_in_same_run() {
+    let mut w = world();
+    let t = w.task("- [ ] a @2026-12-25\n");
+    w.sync();
+    let (id, _) = w.gateway.only();
+    w.gateway.reminders.borrow_mut().remove(&id);
+    w.set_body(t.id, "- [ ] a @2026-12-28\n");
+    assert_eq!(
+        w.sync(),
+        report(|r| {
+            r.unlinked = 1;
+            r.created = 1;
+        })
+    );
+    assert_eq!(w.gateway.only().1.due, due("2026-12-28"));
+    w.assert_quiet();
+}
+
+#[test]
+fn restoring_the_same_due_after_removal_creates_again() {
+    let mut w = world();
+    let t = w.task("- [ ] a @2026-12-25\n");
+    w.sync();
+    let (id, _) = w.gateway.only();
+    w.gateway.reminders.borrow_mut().remove(&id);
+    w.sync();
+    w.assert_quiet();
+    w.set_body(t.id, "- [ ] a\n");
+    w.assert_quiet();
+    w.set_body(t.id, "- [ ] a @2026-12-25\n");
+    assert_eq!(w.sync(), report(|r| r.created = 1));
+}
