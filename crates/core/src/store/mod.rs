@@ -1,18 +1,32 @@
 //! Хранилище на SQLite. Единственное место в проекте, где есть SQL.
 
+mod boards;
+mod items;
+mod sync;
+mod tasks;
+mod templates;
+mod util;
+
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use chrono::{NaiveDate, NaiveDateTime};
-use rusqlite::Connection;
+use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior, params};
 
 use crate::gateway::ReminderState;
 use crate::*;
+
+/// Миграции по порядку; номер версии — `PRAGMA user_version`. Только дописываем в конец.
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql")];
 
 /// База «Верстака». Одно соединение; для другого потока откройте второе.
 #[derive(Debug)]
 pub struct Store {
     conn: Connection,
+    /// Путь к файлу базы; `None` для базы в памяти.
+    path: Option<PathBuf>,
 }
 
 /// Право на синхронизацию; освобождается при удалении значения.
@@ -45,209 +59,181 @@ pub struct ReminderLink {
     pub synced: ReminderState,
 }
 
-#[allow(unused_variables, clippy::todo)]
 impl Store {
     /// Путь к базе: `VERSTAK_DB` или `~/Library/Application Support/Verstak/verstak.db`.
     pub fn default_path() -> Result<PathBuf> {
-        todo!()
+        path_from_env(std::env::var_os("VERSTAK_DB"), std::env::var_os("HOME"))
     }
 
     /// Открывает базу, создаёт каталог, применяет миграции. WAL, внешние ключи, busy_timeout 5 с.
     pub fn open(path: &Path) -> Result<Self> {
-        todo!()
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir)?;
+        }
+        let conn = Connection::open(path)?;
+        configure(&conn)?;
+        enable_wal(&conn)?;
+        Self::migrated(conn, Some(path.to_path_buf()))
     }
 
     /// База в памяти — для тестов.
     pub fn open_in_memory() -> Result<Self> {
-        todo!()
+        let conn = Connection::open_in_memory()?;
+        configure(&conn)?;
+        Self::migrated(conn, None)
+    }
+
+    fn migrated(mut conn: Connection, path: Option<PathBuf>) -> Result<Self> {
+        migrate(&mut conn)?;
+        Ok(Self { conn, path })
     }
 
     /// Меняется, когда базу изменило другое соединение.
     pub fn data_version(&self) -> Result<i64> {
-        todo!()
+        Ok(self
+            .conn
+            .query_row("PRAGMA data_version", [], |r| r.get(0))?)
     }
 
     /// Захватывает право на синхронизацию; `None` — она уже идёт в другом процессе или соединении.
     pub fn try_sync_lock(&self) -> Result<Option<SyncLock>> {
-        todo!()
+        let Some(path) = &self.path else {
+            return Ok(Some(SyncLock { _file: None }));
+        };
+        let mut lock_path = path.clone().into_os_string();
+        lock_path.push(".sync-lock");
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(lock_path)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(SyncLock { _file: Some(file) })),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(std::fs::TryLockError::Error(e)) => Err(e.into()),
+        }
     }
 
     /// Настройка по ключу.
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
-        todo!()
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT value FROM settings WHERE key = ?1")?;
+        let mut rows = stmt.query([key])?;
+        match rows.next()? {
+            Some(row) => Ok(Some(row.get(0)?)),
+            None => Ok(None),
+        }
     }
 
     /// Записывает настройку.
     pub fn set_setting(&mut self, key: &str, value: &str) -> Result<()> {
-        todo!()
+        self.conn.execute(
+            "INSERT INTO settings(key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
     }
 
-    /// Все доски по порядку.
-    pub fn boards(&self) -> Result<Vec<Board>> {
-        todo!()
+    /// Транзакция записи: сразу берёт блокировку, чтобы чтение-потом-запись не упиралось в `BUSY`.
+    fn write_tx(&mut self) -> Result<Transaction<'_>> {
+        Ok(self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?)
     }
+}
 
-    /// Создаёт доску. Пустой `columns` — «Входящие», «В работе», «Готово» (завершающая).
-    pub fn create_board(&mut self, name: &str, columns: &[NewColumn]) -> Result<Board> {
-        todo!()
+/// Чистая часть [`Store::default_path`]: пустое значение считается незаданным.
+fn path_from_env(verstak_db: Option<OsString>, home: Option<OsString>) -> Result<PathBuf> {
+    if let Some(path) = verstak_db.filter(|v| !v.is_empty()) {
+        return Ok(PathBuf::from(path));
     }
+    let home = home.filter(|h| !h.is_empty()).ok_or_else(|| {
+        Error::Invalid(
+            "Не удалось определить домашний каталог. Задайте путь к базе в переменной VERSTAK_DB."
+                .into(),
+        )
+    })?;
+    Ok(PathBuf::from(home).join("Library/Application Support/Verstak/verstak.db"))
+}
 
-    /// Переименовывает доску.
-    pub fn rename_board(&mut self, id: BoardId, name: &str) -> Result<Board> {
-        todo!()
+fn configure(conn: &Connection) -> Result<()> {
+    conn.busy_timeout(Duration::from_millis(5000))?;
+    conn.pragma_update(None, "foreign_keys", true)?;
+    Ok(())
+}
+
+/// Переключение в WAL берёт эксклюзивную блокировку, на которую `busy_timeout` не всегда
+/// распространяется, поэтому при гонке двух процессов повторяем попытку.
+fn enable_wal(conn: &Connection) -> Result<()> {
+    let mut attempt = 0;
+    loop {
+        let result =
+            conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get::<_, String>(0));
+        match result {
+            Ok(_) => return Ok(()),
+            Err(rusqlite::Error::SqliteFailure(e, _))
+                if matches!(e.code, ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+                    && attempt < 100 =>
+            {
+                attempt += 1;
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(e) => return Err(e.into()),
+        }
     }
+}
 
-    /// Удаляет доску со всем содержимым.
-    pub fn delete_board(&mut self, id: BoardId) -> Result<()> {
-        todo!()
+fn user_version(conn: &Connection) -> Result<usize> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    Ok(usize::try_from(version).unwrap_or(usize::MAX))
+}
+
+fn too_new(found: usize) -> Error {
+    Error::Invalid(format!(
+        "База создана более новой версией «Верстака» (схема {found}, эта версия знает схему {}). \
+         Обновите программу.",
+        MIGRATIONS.len()
+    ))
+}
+
+fn migrate(conn: &mut Connection) -> Result<()> {
+    let latest = MIGRATIONS.len();
+    let found = user_version(conn)?;
+    if found > latest {
+        return Err(too_new(found));
     }
-
-    /// Доска с колонками и карточками.
-    pub fn board_view(&self, id: BoardId) -> Result<BoardView> {
-        todo!()
+    if found == latest {
+        return Ok(());
     }
-
-    /// Добавляет колонку в конец доски.
-    pub fn create_column(&mut self, board_id: BoardId, column: &NewColumn) -> Result<Column> {
-        todo!()
+    // Два процесса могли дойти сюда одновременно: версию проверяем заново под блокировкой.
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let found = user_version(&tx)?;
+    if found > latest {
+        return Err(too_new(found));
     }
-
-    /// Меняет колонку.
-    pub fn update_column(&mut self, id: ColumnId, patch: &ColumnPatch) -> Result<Column> {
-        todo!()
+    for sql in &MIGRATIONS[found..] {
+        tx.execute_batch(sql)?;
     }
+    tx.pragma_update(None, "user_version", latest as i64)?;
+    tx.commit()?;
+    Ok(())
+}
 
-    /// Ставит колонку на место `index` (лишнее обрезается до конца).
-    pub fn move_column(&mut self, id: ColumnId, index: usize) -> Result<()> {
-        todo!()
-    }
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    /// Удаляет пустую колонку; непустую или последнюю — `Error::Invalid`.
-    pub fn delete_column(&mut self, id: ColumnId) -> Result<()> {
-        todo!()
-    }
-
-    /// Создаёт задачу в конце колонки и индексирует чекбоксы.
-    pub fn create_task(&mut self, task: &NewTask, now: NaiveDateTime) -> Result<Task> {
-        todo!()
-    }
-
-    /// Задача целиком.
-    pub fn task(&self, id: TaskId) -> Result<Task> {
-        todo!()
-    }
-
-    /// Меняет задачу и сверяет чекбоксы. `base_revision` не совпала — `Error::Conflict`.
-    /// Если ничего не изменилось, ревизия не растёт.
-    pub fn update_task(
-        &mut self,
-        id: TaskId,
-        patch: &TaskPatch,
-        base_revision: Option<i64>,
-        now: NaiveDateTime,
-    ) -> Result<Task> {
-        todo!()
-    }
-
-    /// Переносит задачу в колонку на место `index` (считая без самой задачи).
-    pub fn move_task(&mut self, id: TaskId, column_id: ColumnId, index: usize) -> Result<()> {
-        todo!()
-    }
-
-    /// Удаляет задачу.
-    pub fn delete_task(&mut self, id: TaskId) -> Result<()> {
-        todo!()
-    }
-
-    /// Ищет по заголовку и тексту без учёта регистра, в том числе кириллицы.
-    pub fn search(&self, query: &str) -> Result<Vec<SearchHit>> {
-        todo!()
-    }
-
-    /// Задачи, созданные из встреч: ключ встречи → задача.
-    pub fn event_tasks(&self) -> Result<HashMap<String, TaskId>> {
-        todo!()
-    }
-
-    /// Чекбоксы задачи по порядку.
-    pub fn items(&self, task_id: TaskId) -> Result<Vec<ChecklistItem>> {
-        todo!()
-    }
-
-    /// Ставит или снимает галочку, меняя markdown задачи.
-    pub fn set_item_done(&mut self, id: ItemId, done: bool, now: NaiveDateTime) -> Result<Task> {
-        todo!()
-    }
-
-    /// Невыполненные чекбоксы со сроком не позже `until` из незавершающих колонок, по сроку.
-    pub fn agenda(&self, until: NaiveDate) -> Result<Vec<AgendaItem>> {
-        todo!()
-    }
-
-    /// Шаблоны доски по названию.
-    pub fn templates(&self, board_id: BoardId) -> Result<Vec<Template>> {
-        todo!()
-    }
-
-    /// Шаблон.
-    pub fn template(&self, id: TemplateId) -> Result<Template> {
-        todo!()
-    }
-
-    /// Создаёт шаблон; новый «по умолчанию» снимает этот признак с прежнего.
-    pub fn create_template(&mut self, template: &NewTemplate) -> Result<Template> {
-        todo!()
-    }
-
-    /// Меняет шаблон.
-    pub fn update_template(&mut self, id: TemplateId, patch: &TemplatePatch) -> Result<Template> {
-        todo!()
-    }
-
-    /// Удаляет шаблон.
-    pub fn delete_template(&mut self, id: TemplateId) -> Result<()> {
-        todo!()
-    }
-
-    /// Чекбоксы, которые связаны с напоминанием или имеют срок.
-    pub fn sync_items(&self) -> Result<Vec<SyncItem>> {
-        todo!()
-    }
-
-    /// Напоминания, которые надо удалить.
-    pub fn tombstones(&self) -> Result<Vec<String>> {
-        todo!()
-    }
-
-    /// Забывает удалённое напоминание.
-    pub fn clear_tombstone(&mut self, reminder_id: &str) -> Result<()> {
-        todo!()
-    }
-
-    /// Связывает чекбокс с напоминанием и запоминает согласованное состояние.
-    pub fn link_reminder(
-        &mut self,
-        id: ItemId,
-        reminder_id: &str,
-        synced: &ReminderState,
-    ) -> Result<()> {
-        todo!()
-    }
-
-    /// Отвязывает напоминание. `suppressed_due` — срок, при котором не создавать новое.
-    /// В `tombstones` ничего не попадает.
-    pub fn unlink_reminder(&mut self, id: ItemId, suppressed_due: Option<Due>) -> Result<()> {
-        todo!()
-    }
-
-    /// Одной транзакцией вносит в markdown отличия `remote` от снимка и обновляет снимок.
-    /// Текст меняется, только если изменился заголовок напоминания, — разметка не теряется.
-    pub fn apply_remote(
-        &mut self,
-        id: ItemId,
-        remote: &ReminderState,
-        now: NaiveDateTime,
-    ) -> Result<Task> {
-        todo!()
+    #[test]
+    fn empty_verstak_db_is_unset() {
+        let path = path_from_env(Some("".into()), Some("/home/u".into())).unwrap();
+        assert_eq!(
+            path,
+            PathBuf::from("/home/u/Library/Application Support/Verstak/verstak.db")
+        );
+        let custom = path_from_env(Some("/tmp/x.db".into()), None).unwrap();
+        assert_eq!(custom, PathBuf::from("/tmp/x.db"));
+        assert!(path_from_env(None, Some("".into())).is_err());
     }
 }
