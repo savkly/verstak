@@ -1,60 +1,34 @@
 //! «Напоминания» и «Календарь» macOS через EventKit. Единственный крейт с `unsafe`.
+//!
+//! Требуется macOS 14 или новее: используются методы `requestFullAccessTo…`. Тесты крейта не
+//! создают `EKEventStore` и не запрашивают доступ — проверяются только чистые преобразования.
+//!
+//! Процесс, который вызывает `connect()`, должен иметь в Info.plist описания
+//! `NSRemindersFullAccessUsageDescription` и `NSCalendarsFullAccessUsageDescription`.
 
-use chrono::NaiveDateTime;
-use verstak_core::gateway::{CalendarGateway, ReminderGateway, ReminderState};
-use verstak_core::{Access, CalendarEvent, Result};
+mod access;
+mod calendar;
+mod convert;
+mod reminders;
+
+use verstak_core::Access;
+
+pub use calendar::Calendar;
+pub use reminders::Reminders;
+
+/// Выполняет работу с EventKit и сразу освобождает её временные объекты Objective-C.
+///
+/// Нужна в долгоживущих потоках: без пула такие объекты копились бы до завершения потока.
+pub fn with_pool<T>(work: impl FnOnce() -> T) -> T {
+    objc2::rc::autoreleasepool(|_| work())
+}
 
 /// Доступ к «Напоминаниям» без запроса.
 pub fn reminders_access() -> Access {
-    Access::NotDetermined
+    access::access(access::Kind::Reminders)
 }
 
-/// Доступ к «Календарю» без запроса.
+/// Доступ к «Календарю» без запроса. Режим «только запись» считается отказом.
 pub fn calendar_access() -> Access {
-    Access::NotDetermined
-}
-
-/// «Напоминания», список «Верстак». Не передаётся между потоками.
-#[derive(Debug)]
-pub struct Reminders {}
-
-impl Reminders {
-    /// При необходимости запрашивает доступ (блокирует до ответа) и находит или создаёт список.
-    /// Нельзя вызывать в главном потоке приложения.
-    pub fn connect() -> Result<Self> {
-        todo!()
-    }
-}
-
-impl ReminderGateway for Reminders {
-    fn fetch(&self, id: &str) -> Result<Option<ReminderState>> {
-        todo!("{id}")
-    }
-    fn create(&self, state: &ReminderState, notes: &str) -> Result<String> {
-        todo!("{state:?} {notes}")
-    }
-    fn update(&self, id: &str, state: &ReminderState) -> Result<()> {
-        todo!("{id} {state:?}")
-    }
-    fn delete(&self, id: &str) -> Result<()> {
-        todo!("{id}")
-    }
-}
-
-/// «Календарь», только чтение. Не передаётся между потоками.
-#[derive(Debug)]
-pub struct Calendar {}
-
-impl Calendar {
-    /// При необходимости запрашивает доступ (блокирует до ответа).
-    /// Нельзя вызывать в главном потоке приложения.
-    pub fn connect() -> Result<Self> {
-        todo!()
-    }
-}
-
-impl CalendarGateway for Calendar {
-    fn events(&self, from: NaiveDateTime, to: NaiveDateTime) -> Result<Vec<CalendarEvent>> {
-        todo!("{from} {to}")
-    }
+    access::access(access::Kind::Calendar)
 }

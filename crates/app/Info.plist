@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Верстак создаёт напоминания для чекбоксов со сроком в списке «Верстак» и отмечает их выполненными, когда вы закрываете задачу в любом из мест.</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>Верстак создаёт напоминания для чекбоксов со сроком в списке «Верстак» и отмечает их выполненными, когда вы закрываете задачу в любом из мест.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Верстак показывает ваши ближайшие встречи из «Календаря», чтобы создавать из них задачи. События не изменяются.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Верстак показывает ваши ближайшие встречи из «Календаря», чтобы создавать из них задачи. События не изменяются.</string>
+</dict>
+</plist>
