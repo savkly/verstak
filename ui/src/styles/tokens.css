@@ -1,0 +1,54 @@
+/*
+ * Образ: рабочий стол с ковриком для резки. Приглушённый зелёный коврик — фон доски,
+ * листы бумаги на нём — карточки, полоска малярного скотча — срок. Скотч — единственный
+ * яркий акцент: жёлтое на экране всегда значит «срок».
+ */
+:root {
+  color-scheme: light dark;
+
+  --bg: light-dark(#f4f6f4, #151a18);
+  --bg-sidebar: light-dark(#e9edea, #101413);
+  --bg-mat: light-dark(#dde6e1, #18211e);
+  --mat-line: light-dark(rgb(15 90 70 / 7%), rgb(160 220 200 / 5%));
+  --surface: light-dark(#ffffff, #212826);
+  --surface-hover: light-dark(#f7faf8, #28312e);
+  --overlay: light-dark(#ffffff, #28312e);
+  --border: light-dark(#d3dbd6, #323c38);
+  --border-strong: light-dark(#aebab4, #4a5752);
+
+  --text: light-dark(#17211d, #e6ece9);
+  --text-muted: light-dark(#55625c, #9daaa4);
+  --accent: light-dark(#0d6b52, #58c4a3);
+  --accent-text: light-dark(#ffffff, #0d1f19);
+  --accent-soft: light-dark(#d6eae3, #1f3a32);
+
+  --tape: light-dark(#f6df8c, #5c4d1c);
+  --tape-text: light-dark(#4b3b05, #f7e3a0);
+  --tape-late: light-dark(#f4b8a4, #6b2f20);
+  --tape-late-text: light-dark(#611c09, #ffd3c5);
+  --danger: light-dark(#b3341a, #f08a70);
+
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --text-xs: 0.6875rem;
+  --text-sm: 0.8125rem;
+  --text-md: 0.9375rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.75rem;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 40px;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+
+  --shadow-card: 0 1px 2px light-dark(rgb(20 40 32 / 12%), rgb(0 0 0 / 40%));
+  --shadow-lift: 0 10px 28px light-dark(rgb(20 40 32 / 22%), rgb(0 0 0 / 55%));
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
+  --ease: 140ms cubic-bezier(0.2, 0.7, 0.3, 1);
+}

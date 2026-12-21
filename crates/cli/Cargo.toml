@@ -1,0 +1,26 @@
+[package]
+name = "verstak-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "verstak"
+path = "src/main.rs"
+
+[dependencies]
+verstak-core.workspace = true
+verstak-macos.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+assert_cmd.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,10 @@
+/target
+/dist
+node_modules
+ui/dist
+.DS_Store
+*.db
+*.db-shm
+*.db-wal
+crates/app/gen
+.claude/settings.local.json
