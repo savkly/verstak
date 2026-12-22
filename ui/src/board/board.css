@@ -13,11 +13,11 @@
 .mat-columns {
   display: flex;
   align-items: flex-start;
-  gap: var(--space-4);
+  gap: var(--space-3);
   box-sizing: border-box;
   min-width: max-content;
   height: 100%;
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-4);
 }
 
 /* Колонка */
@@ -25,7 +25,7 @@
   display: flex;
   flex: none;
   flex-direction: column;
-  width: 288px;
+  width: 272px;
   max-height: 100%;
   background: color-mix(in srgb, var(--bg) 42%, transparent);
   border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
@@ -256,7 +256,7 @@
   align-items: flex-start;
   justify-content: center;
   gap: var(--space-1);
-  width: 288px;
+  width: 272px;
   min-height: 40px;
   padding: var(--space-2) var(--space-3);
   background: transparent;
@@ -337,4 +337,11 @@ button.add-column:hover {
 .newboard-add {
   align-self: flex-start;
   margin-top: var(--space-1);
+}
+
+/* Свёрнутая кнопка — только «+», чтобы три колонки помещались в окно 1200 px. */
+button.add-column-compact {
+  justify-content: center;
+  width: 36px;
+  padding: var(--space-2) 0;
 }

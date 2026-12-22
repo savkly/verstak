@@ -20,6 +20,8 @@
   --text-muted: light-dark(#55625c, #9daaa4);
   --accent: light-dark(#0d6b52, #58c4a3);
   --accent-text: light-dark(#ffffff, #0d1f19);
+  /* Выключенная основная кнопка; текст на ней — --text-muted, контраст 4.9:1 в обеих темах. */
+  --accent-disabled: light-dark(#dbe4df, #2b3a34);
   --accent-soft: light-dark(#d6eae3, #1f3a32);
 
   --tape: light-dark(#f6df8c, #5c4d1c);

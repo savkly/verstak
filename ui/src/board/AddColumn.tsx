@@ -17,9 +17,14 @@ export function AddColumn({ onCreate }: Props) {
 
   if (!open) {
     return (
-      <button type="button" className="add-column" onClick={() => setOpen(true)}>
+      <button
+        type="button"
+        className="add-column add-column-compact"
+        aria-label="Добавить колонку"
+        title="Добавить колонку"
+        onClick={() => setOpen(true)}
+      >
         <Icon name="plus" size={14} />
-        Добавить колонку
       </button>
     );
   }

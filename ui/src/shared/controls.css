@@ -36,6 +36,13 @@
   font-weight: 600;
 }
 
+.btn-primary:disabled {
+  background: var(--accent-disabled);
+  border-color: var(--accent-disabled);
+  color: var(--text-muted);
+  opacity: 1;
+}
+
 .btn-primary:hover:not(:disabled) {
   background: var(--accent);
   filter: brightness(1.08);

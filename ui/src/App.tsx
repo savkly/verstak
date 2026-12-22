@@ -5,7 +5,8 @@ import { NewBoardDialog } from "./board/NewBoardDialog";
 import { CalendarScreen } from "./calendar/CalendarScreen";
 import { AppContext, type AppContextValue } from "./shared/AppContext";
 import { DialogProvider } from "./shared/dialogs";
-import { navReducer, type Route } from "./shared/route";
+import { createGuardRegistry, openDialog } from "./shared/navGuard";
+import { type NavAction, navReducer, type Route } from "./shared/route";
 import { Screen } from "./shared/Screen";
 import { EmptyState, ErrorState, LoadingState } from "./shared/states";
 import { ToastProvider } from "./shared/toasts";
@@ -57,11 +58,24 @@ function Shell() {
         ? { name: "start" }
         : nav.route;
 
-  const navigate = useCallback((to: Route) => dispatch({ type: "go", route: to }), []);
+  const guards = useMemo(createGuardRegistry, []);
+  /** Любой переход сначала спрашивает стража экрана (несохранённые правки). */
+  const guarded = useCallback(
+    (action: NavAction) => {
+      guards
+        .allow()
+        .then((ok) => {
+          if (ok) dispatch(action);
+        })
+        .catch(() => dispatch(action));
+    },
+    [guards],
+  );
+  const navigate = useCallback((to: Route) => guarded({ type: "go", route: to }), [guarded]);
   const goBack = useCallback(
     (fallback?: Route) =>
-      dispatch(fallback ? { type: "backTo", route: fallback } : { type: "back" }),
-    [],
+      guarded(fallback ? { type: "backTo", route: fallback } : { type: "back" }),
+    [guarded],
   );
   const refresh = useCallback(() => {
     reloadBoards();
@@ -77,24 +91,33 @@ function Shell() {
       navigate,
       goBack,
       openPalette: () => setPaletteOpen(true),
+      registerGuard: guards.register,
+      confirmLeave: guards.allow,
     }),
-    [route, boards, todayLive.data, refresh, navigate, goBack],
+    [route, boards, todayLive.data, refresh, navigate, goBack, guards],
   );
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!event.metaKey || event.altKey || event.shiftKey) return;
+      // Пока открыт диалог, клавиши экрана молчат; палитру можно закрыть тем же ⌘K.
+      const dialog = openDialog();
       if (event.key.toLowerCase() === "k") {
+        if (dialog && !dialog.classList.contains("palette")) return;
         event.preventDefault();
         setPaletteOpen((open) => !open);
       } else if (event.key === "[") {
+        if (dialog) return;
         event.preventDefault();
-        dispatch({ type: "back" });
+        goBack();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [goBack]);
+
+  // Закрытие окна тоже спрашивает стража.
+  useEffect(() => api.onCloseRequested(guards.allow), [guards]);
 
   return (
     <AppContext.Provider value={context}>

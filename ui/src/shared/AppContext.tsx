@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import type { Board } from "../api";
+import type { Guard } from "./navGuard";
 import type { Route } from "./route";
 
 export interface AppContextValue {
@@ -14,6 +15,10 @@ export interface AppContextValue {
   /** Назад по истории; если её нет — `fallback`. */
   goBack: (fallback?: Route) => void;
   openPalette: () => void;
+  /** Экран с несохранёнными правками ставит стража: любой переход и закрытие окна спросят его. */
+  registerGuard: (guard: Guard) => () => void;
+  /** Спросить стража сейчас (например, перед переключением внутри экрана). */
+  confirmLeave: () => Promise<boolean>;
 }
 
 export const AppContext = createContext<AppContextValue | null>(null);

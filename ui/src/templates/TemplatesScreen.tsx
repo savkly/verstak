@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type BoardId, type Template } from "../api";
 import { MarkdownEditor } from "../editor/MarkdownEditor";
 import { useApp } from "../shared/AppContext";
@@ -25,30 +25,18 @@ const EVENT_SUBSTITUTIONS: { code: string; meaning: string }[] = [
 ];
 
 export function TemplatesScreen({ boardId }: { boardId: BoardId }) {
-  const { boards, goBack, refresh } = useApp();
+  const { boards, goBack, refresh, confirmLeave } = useApp();
   const toasts = useToasts();
-  const dialogs = useDialogs();
   const boardName = boards?.find((b) => b.id === boardId)?.name ?? "Доска";
   const load = useCallback(() => api.templates(boardId), [boardId]);
   const { data, error, loading, reload } = useLive(load);
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [dirty, setDirty] = useState(false);
 
   const selected = data?.find((t) => t.id === selectedId) ?? data?.[0] ?? null;
 
   const select = (id: number) => {
     if (id === selected?.id) return;
-    if (!dirty) {
-      setSelectedId(id);
-      return;
-    }
-    dialogs
-      .confirm({
-        title: "Отбросить несохранённые изменения?",
-        message: `Шаблон «${selected?.name ?? ""}» изменён, но не сохранён.`,
-        confirmLabel: "Отбросить",
-        danger: true,
-      })
+    confirmLeave()
       .then((ok) => {
         if (ok) setSelectedId(id);
       })
@@ -120,14 +108,12 @@ export function TemplatesScreen({ boardId }: { boardId: BoardId }) {
             <TemplateEditor
               key={selected.id}
               template={selected}
-              onDirty={setDirty}
               onChanged={() => {
                 refresh();
                 reload();
               }}
               onDeleted={() => {
                 setSelectedId(null);
-                setDirty(false);
                 reload();
               }}
             />
@@ -140,7 +126,6 @@ export function TemplatesScreen({ boardId }: { boardId: BoardId }) {
 
 interface EditorProps {
   template: Template;
-  onDirty: (dirty: boolean) => void;
   onChanged: () => void;
   onDeleted: () => void;
 }
@@ -155,7 +140,8 @@ const draftOf = (t: Template): Draft => ({ name: t.name, body: t.body, isDefault
 const sameDraft = (a: Draft, b: Draft) =>
   a.name === b.name && a.body === b.body && a.isDefault === b.isDefault;
 
-function TemplateEditor({ template, onDirty, onChanged, onDeleted }: EditorProps) {
+function TemplateEditor({ template, onChanged, onDeleted }: EditorProps) {
+  const { registerGuard } = useApp();
   const toasts = useToasts();
   const dialogs = useDialogs();
   const [saved, setSaved] = useState<Draft>(() => draftOf(template));
@@ -172,19 +158,15 @@ function TemplateEditor({ template, onDirty, onChanged, onDeleted }: EditorProps
     setEditorKey((key) => key + 1);
   }
 
-  useEffect(() => {
-    onDirty(dirty);
-    return () => onDirty(false);
-  }, [dirty, onDirty]);
-
-  const save = () => {
+  /** `true`, если сохранено. */
+  const save = (): Promise<boolean> => {
     const name = draft.name.trim();
     if (!name) {
       toasts.show("У шаблона должно быть название.");
-      return;
+      return Promise.resolve(false);
     }
     setBusy(true);
-    api
+    return api
       .updateTemplate(template.id, { name, body: draft.body, is_default: draft.isDefault })
       .then((updated) => {
         const next = draftOf(updated);
@@ -192,10 +174,39 @@ function TemplateEditor({ template, onDirty, onChanged, onDeleted }: EditorProps
         setDraft((current) => (current.body === draft.body ? next : current));
         toasts.show("Шаблон сохранён.");
         onChanged();
+        return true;
       })
-      .catch((e: unknown) => toasts.fail(e, "Не удалось сохранить шаблон."))
+      .catch((e: unknown) => {
+        toasts.fail(e, "Не удалось сохранить шаблон.");
+        return false;
+      })
       .finally(() => setBusy(false));
   };
+
+  // Страж видит самое свежее состояние через ref: он регистрируется один раз.
+  const latest = useRef({ dirty, save, name: saved.name });
+  useEffect(() => {
+    latest.current = { dirty, save, name: saved.name };
+  });
+  useEffect(
+    () =>
+      registerGuard(async () => {
+        const now = latest.current;
+        if (!now.dirty) return true;
+        const answer = await dialogs.choose({
+          title: `Сохранить изменения шаблона «${now.name}»?`,
+          message: "Если не сохранить, правки пропадут.",
+          choices: [
+            { value: "discard", label: "Не сохранять" },
+            { value: "stay", label: "Остаться" },
+            { value: "save", label: "Сохранить", primary: true },
+          ],
+        });
+        if (answer === "save") return latest.current.save();
+        return answer === "discard";
+      }),
+    [registerGuard, dialogs],
+  );
 
   const remove = () => {
     dialogs
@@ -280,7 +291,14 @@ function TemplateEditor({ template, onDirty, onChanged, onDeleted }: EditorProps
           <Icon name="trash" size={14} /> Удалить шаблон
         </button>
         <span className="tpl-status">{dirty ? "Есть несохранённые изменения" : ""}</span>
-        <button type="button" className="btn btn-primary" disabled={!dirty || busy} onClick={save}>
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={!dirty || busy}
+          onClick={() => {
+            save();
+          }}
+        >
           Сохранить
         </button>
       </div>

@@ -19,6 +19,7 @@ import { plural } from "../shared/dates";
 import { useDialogs } from "../shared/dialogs";
 import { Icon } from "../shared/icons";
 import { MenuButton, type MenuEntry } from "../shared/Menu";
+import { openDialog } from "../shared/navGuard";
 import { Screen } from "../shared/Screen";
 import { EmptyState, ErrorState, LoadingState } from "../shared/states";
 import { choiceFromValue, validChoiceValue } from "../shared/templateChoice";
@@ -94,7 +95,13 @@ export function BoardScreen({ boardId }: { boardId: BoardId }) {
   useEffect(() => {
     if (firstColumnId === null) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.metaKey && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "n") {
+      if (
+        event.metaKey &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "n" &&
+        !openDialog()
+      ) {
         event.preventDefault();
         setComposerColumn(firstColumnId);
       }

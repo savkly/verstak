@@ -26,12 +26,28 @@ export interface PromptOptions {
   confirmLabel: string;
 }
 
+export interface ChoiceOption<T extends string> {
+  value: T;
+  label: string;
+  primary?: boolean;
+}
+
+export interface ChoiceOptions<T extends string = string> {
+  title: string;
+  message?: string;
+  /** Кнопки слева направо; Esc и клик мимо — `null`. */
+  choices: ChoiceOption<T>[];
+}
+
 export interface Dialogs {
+  /** Несколько вариантов ответа, например «Сохранить / Не сохранять / Остаться». */
+  choose: <T extends string>(options: ChoiceOptions<T>) => Promise<T | null>;
   confirm: (options: ConfirmOptions) => Promise<boolean>;
   prompt: (options: PromptOptions) => Promise<string | null>;
 }
 
 type Pending =
+  | { kind: "choose"; options: ChoiceOptions; resolve: (value: string | null) => void }
   | { kind: "confirm"; options: ConfirmOptions; resolve: (ok: boolean) => void }
   | { kind: "prompt"; options: PromptOptions; resolve: (value: string | null) => void };
 
@@ -56,11 +72,50 @@ export function DialogProvider({ children }: { children: ReactNode }) {
       new Promise<string | null>((resolve) => setPending({ kind: "prompt", options, resolve })),
     [],
   );
-  const value = useMemo(() => ({ confirm, prompt }), [confirm, prompt]);
+  const choose = useCallback(
+    <T extends string>(options: ChoiceOptions<T>) =>
+      new Promise<T | null>((resolve) =>
+        setPending({
+          kind: "choose",
+          options,
+          // Значение приходит из `options.choices`, поэтому это всегда `T`.
+          resolve: (value) =>
+            resolve(options.choices.find((c) => c.value === value)?.value ?? null),
+        }),
+      ),
+    [],
+  );
+  const value = useMemo(() => ({ confirm, prompt, choose }), [confirm, prompt, choose]);
 
   return (
     <DialogContext.Provider value={value}>
       {children}
+      {pending?.kind === "choose" && (
+        <Dialog
+          title={pending.options.title}
+          onClose={() => {
+            pending.resolve(null);
+            setPending(null);
+          }}
+        >
+          {pending.options.message && <p className="dialog-text">{pending.options.message}</p>}
+          <div className="dialog-actions">
+            {pending.options.choices.map((choice) => (
+              <button
+                key={choice.value}
+                type="button"
+                className={choice.primary ? "btn btn-primary" : "btn"}
+                onClick={() => {
+                  pending.resolve(choice.value);
+                  setPending(null);
+                }}
+              >
+                {choice.label}
+              </button>
+            ))}
+          </div>
+        </Dialog>
+      )}
       {pending?.kind === "confirm" && (
         <ConfirmDialog
           options={pending.options}
