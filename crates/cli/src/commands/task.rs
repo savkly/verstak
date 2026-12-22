@@ -11,7 +11,7 @@ use crate::args::TaskCmd;
 use crate::error::{CliError, Res};
 use crate::input::{EditSession, confirm};
 use crate::output::{TASKS, count, table};
-use crate::text::{append_markdown, checkbox_line, clean_title, parse_due, read_body, read_source};
+use crate::text::{checkbox_line, clean_title, parse_due, read_body, read_source};
 
 /// Выполняет `task ...`.
 pub fn run(ctx: &mut Ctx<'_>, cmd: TaskCmd) -> Res<()> {
@@ -165,7 +165,7 @@ fn add(ctx: &mut Ctx<'_>, args: AddArgs) -> Res<()> {
         Some(text) => {
             let mut body = checklist::normalize_dues(&text, ctx.today());
             if let Some(line) = &due_line {
-                body = append_markdown(&body, line);
+                body = checklist::append_block(&body, line);
             }
             let new = NewTask {
                 column_id: column.id,
@@ -181,7 +181,7 @@ fn add(ctx: &mut Ctx<'_>, args: AddArgs) -> Res<()> {
                 Some(line) => {
                     let patch = TaskPatch {
                         title: None,
-                        body: Some(append_markdown(&created.body, line)),
+                        body: Some(checklist::append_block(&created.body, line)),
                     };
                     ctx.store
                         .update_task(created.id, &patch, Some(created.revision), now)?
@@ -223,57 +223,69 @@ fn edit(
     let task = ctx.store.task(id)?;
     let base = revision.unwrap_or(task.revision);
     let today = ctx.today();
-    let (patch, session) = if title.is_none() && body.is_none() && body_file.is_none() {
+    if title.is_none() && body.is_none() && body_file.is_none() {
         let (session, text) = EditSession::run(ctx.env, &editor_text(&task), ".md")?;
-        let (new_title, new_body) = split_editor_text(&text);
-        let patch = TaskPatch {
-            title: Some(clean_title(&new_title)?),
-            body: Some(checklist::normalize_dues(&new_body, today)),
+        // Любая ошибка после редактора оставляет файл и называет его путь.
+        let saved =
+            patch_from_editor(&text, today).and_then(|patch| save_edit(ctx, &task, &patch, base));
+        return match saved {
+            Ok(updated) => {
+                session.discard();
+                report_edit(ctx, &task, updated)
+            }
+            Err(error) => Err(session.keep(error)),
         };
-        (patch, Some(session))
-    } else {
-        let body = read_body(body.as_deref(), body_file.as_deref())?
-            .map(|text| checklist::normalize_dues(&text, today));
-        let title = title.as_deref().map(clean_title).transpose()?;
-        (TaskPatch { title, body }, None)
-    };
+    }
+    let body = read_body(body.as_deref(), body_file.as_deref())?
+        .map(|text| checklist::normalize_dues(&text, today));
+    let title = title.as_deref().map(clean_title).transpose()?;
+    let patch = TaskPatch { title, body };
+    let updated = save_edit(ctx, &task, &patch, base)?;
+    report_edit(ctx, &task, updated)
+}
+
+fn patch_from_editor(text: &str, today: chrono::NaiveDate) -> Res<TaskPatch> {
+    let (new_title, new_body) = split_editor_text(text);
+    Ok(TaskPatch {
+        title: Some(clean_title(&new_title)?),
+        body: Some(checklist::normalize_dues(&new_body, today)),
+    })
+}
+
+/// Сохраняет правку; `None` — ничего не изменилось.
+fn save_edit(ctx: &mut Ctx<'_>, task: &Task, patch: &TaskPatch, base: i64) -> Res<Option<Task>> {
     if patch.title.as_deref().is_none_or(|t| t == task.title)
         && patch.body.as_deref().is_none_or(|b| b == task.body)
     {
-        if let Some(session) = &session {
-            session.discard();
-        }
-        return unchanged(ctx, &task);
+        return Ok(None);
     }
-    match ctx.store.update_task(id, &patch, Some(base), ctx.now) {
-        Ok(updated) => {
-            if let Some(session) = &session {
-                session.discard();
-            }
-            if ctx.out.json {
-                return ctx.out.json(&updated);
-            }
-            ctx.out.line(format!(
-                "Задача #{} сохранена (ревизия {}).",
-                updated.id, updated.revision
-            ));
-            Ok(())
-        }
-        Err(verstak_core::Error::Conflict) => {
-            let saved = session.map_or_else(String::new, |s| {
-                format!(" Ваш текст остался в файле {}.", s.path().display())
-            });
-            Err(CliError::new(
-                "conflict",
-                format!(
-                    "Задача #{id} изменилась, пока вы её правили, — ничего не сохранено.{saved} \
-                     Откройте задачу заново: verstak task show {id}"
-                ),
-                crate::error::EXIT_CONFLICT,
-            ))
-        }
+    match ctx.store.update_task(task.id, patch, Some(base), ctx.now) {
+        Ok(updated) => Ok(Some(updated)),
+        Err(verstak_core::Error::Conflict) => Err(CliError::new(
+            "conflict",
+            format!(
+                "Задача #{id} изменилась, пока вы её правили, — ничего не сохранено. \
+                 Откройте задачу заново: verstak task show {id}.",
+                id = task.id
+            ),
+            crate::error::EXIT_CONFLICT,
+        )),
         Err(other) => Err(other.into()),
     }
+}
+
+fn report_edit(ctx: &mut Ctx<'_>, task: &Task, updated: Option<Task>) -> Res<()> {
+    let Some(updated) = updated else {
+        return unchanged(ctx, task);
+    };
+    if ctx.out.json {
+        return ctx.out.json(&updated);
+    }
+    ctx.out.line(format!(
+        "Задача #{} сохранена (ревизия {}).",
+        updated.id, updated.revision
+    ));
+    Ok(())
 }
 
 fn unchanged(ctx: &mut Ctx<'_>, task: &Task) -> Res<()> {
@@ -297,7 +309,7 @@ fn append(ctx: &mut Ctx<'_>, id: TaskId, text: &str, revision: Option<i64>) -> R
     let addition = checklist::normalize_dues(&text, ctx.today());
     let patch = TaskPatch {
         title: None,
-        body: Some(append_markdown(&task.body, &addition)),
+        body: Some(checklist::append_block(&task.body, &addition)),
     };
     let updated =
         ctx.store

@@ -105,6 +105,10 @@ export function DialogProvider({ children }: { children: ReactNode }) {
                 key={choice.value}
                 type="button"
                 className={choice.primary ? "btn btn-primary" : "btn"}
+                // Иначе <dialog> отдаёт фокус первой кнопке, и случайный Enter выбрал бы
+                // разрушительный вариант.
+                // biome-ignore lint/a11y/noAutofocus: фокус внутри модального диалога ожидаем.
+                autoFocus={choice.primary === true}
                 onClick={() => {
                   pending.resolve(choice.value);
                   setPending(null);

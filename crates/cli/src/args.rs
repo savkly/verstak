@@ -75,9 +75,12 @@ pub enum Command {
         #[command(subcommand)]
         cmd: CalendarCmd,
     },
-    /// Синхронизировать чекбоксы со сроком с «Напоминаниями»
+    /// Синхронизация с «Напоминаниями»: now (по умолчанию), on, off
     #[command(visible_alias = "синхронизация")]
-    Sync,
+    Sync {
+        #[command(subcommand)]
+        cmd: Option<SyncCmd>,
+    },
     /// Путь к базе и состояние доступов
     #[command(visible_alias = "инфо")]
     Info,
@@ -456,6 +459,20 @@ pub enum TemplateCmd {
         #[command(flatten)]
         target: BoardOpt,
     },
+}
+
+/// Синхронизация с «Напоминаниями».
+#[derive(Debug, Subcommand)]
+pub enum SyncCmd {
+    /// Синхронизировать сейчас (то же, что `verstak sync`)
+    #[command(visible_alias = "сейчас")]
+    Now,
+    /// Включить фоновую синхронизацию в окне (запросит доступ)
+    #[command(visible_alias = "вкл")]
+    On,
+    /// Выключить фоновую синхронизацию
+    #[command(visible_alias = "выкл")]
+    Off,
 }
 
 /// Календарь.

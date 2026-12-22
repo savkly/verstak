@@ -5,7 +5,7 @@ use verstak_core::{NewTemplate, TemplatePatch};
 
 use super::Ctx;
 use crate::args::TemplateCmd;
-use crate::error::Res;
+use crate::error::{CliError, Res};
 use crate::input::EditSession;
 use crate::output::{TEMPLATES, count, table};
 use crate::text::{clean_title, read_body};
@@ -148,23 +148,40 @@ fn edit(
 ) -> Res<()> {
     let template = ctx.template(key, board)?;
     let name = name.as_deref().map(clean_title).transpose()?;
+    let mut session = None;
     let new_body = match read_body(body.as_deref(), body_file.as_deref())? {
         Some(text) => Some(text),
         None if name.is_none() => {
-            let (session, text) = EditSession::run(ctx.env, &template.body, ".md")?;
-            session.discard();
+            let (opened, text) = EditSession::run(ctx.env, &template.body, ".md")?;
+            // Пустой текст после редактора — отмена, а не стирание шаблона.
+            if text.trim().is_empty() {
+                opened.discard();
+                return Err(CliError::new(
+                    "cancelled",
+                    "Шаблон пуст — правка отменена, шаблон не изменён.",
+                    crate::error::EXIT_FAILURE,
+                ));
+            }
+            session = Some(opened);
             Some(text)
         }
         None => None,
     };
-    let updated = ctx.store.update_template(
-        template.id,
-        &TemplatePatch {
-            name,
-            body: new_body,
-            is_default: None,
-        },
-    )?;
+    let patch = TemplatePatch {
+        name,
+        body: new_body,
+        is_default: None,
+    };
+    let updated = match ctx.store.update_template(template.id, &patch) {
+        Ok(updated) => updated,
+        Err(error) => {
+            let error = CliError::from(error);
+            return Err(session.map_or(error.clone(), |s| s.keep(error)));
+        }
+    };
+    if let Some(session) = &session {
+        session.discard();
+    }
     if ctx.out.json {
         return ctx.out.json(&updated);
     }

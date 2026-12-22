@@ -631,3 +631,39 @@ fn closed_pipe_does_not_panic() {
     assert_ne!(output.status.code(), Some(101));
     assert!(!String::from_utf8_lossy(&output.stderr).contains("panicked"));
 }
+
+#[test]
+fn append_after_unclosed_code_fence_and_item_add_returns_new_item() {
+    let sb = Sandbox::new();
+    sb.ok(&["board", "create", "Работа"]);
+    sb.ok(&["task", "add", "Код", "--body", "```\nне закрыт\n"]);
+    let item = sb.ok_json(&["item", "add", "1", "Новый пункт"]);
+    assert_eq!(item["text"], "Новый пункт", "{item}");
+    let items = sb.ok_json(&["item", "list", "1"]);
+    assert_eq!(items.as_array().unwrap().len(), 1, "{items}");
+}
+
+#[test]
+fn delete_nonempty_column_removes_its_tasks() {
+    let sb = Sandbox::new();
+    sb.ok(&["board", "create", "Работа", "--columns", "Идеи,Готово"]);
+    sb.ok(&["task", "add", "Дело"]);
+    sb.ok(&["column", "delete", "Идеи", "--yes"]);
+    assert!(sb.ok(&["task", "list"]).contains("Задач нет"));
+}
+
+#[test]
+fn info_shows_sync_state_and_sync_off_works() {
+    let sb = Sandbox::new();
+    let info = sb.ok_json(&["info"]);
+    assert_eq!(info["sync_enabled"], false, "{info}");
+    assert!(info["last_sync"].is_null());
+    assert!(
+        sb.ok(&["info"])
+            .contains("Фоновая синхронизация: выключена")
+    );
+    // `sync off` ничего не запрашивает у системы, поэтому его можно запускать.
+    sb.ok(&["sync", "off"]);
+    assert_eq!(sb.ok_json(&["sync", "off"])["enabled"], false);
+    assert!(sb.ok(&["sync", "--help"]).contains("on"));
+}

@@ -131,11 +131,10 @@ fn delete(ctx: &mut Ctx<'_>, key: &str, yes: bool, board: Option<&str>) -> Res<(
                 count(task_ids.len() as i64, TASKS)
             ),
         )?;
-        for id in &task_ids {
-            ctx.store.delete_task(*id)?;
-        }
+        ctx.store.delete_column_with_tasks(column.id)?;
+    } else {
+        ctx.store.delete_column(column.id)?;
     }
-    ctx.store.delete_column(column.id)?;
     if ctx.out.json {
         return ctx.out.json(&json!({ "deleted": true, "id": column.id }));
     }

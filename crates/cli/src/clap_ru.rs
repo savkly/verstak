@@ -202,7 +202,7 @@ fn localize(cmd: Command, path: &str, root: bool) -> Command {
                 .help("Показать версию"),
         );
     }
-    if cmd.has_subcommands() {
+    if cmd.is_subcommand_required_set() {
         cmd = cmd.arg_required_else_help(true);
     }
     let usage = usage_line(&cmd, path);
@@ -232,7 +232,12 @@ fn localize(cmd: Command, path: &str, root: bool) -> Command {
 fn usage_line(cmd: &Command, path: &str) -> String {
     let mut parts = vec![path.to_string()];
     if cmd.has_subcommands() {
-        parts.push("<КОМАНДА>".to_string());
+        let sub = if cmd.is_subcommand_required_set() {
+            "<КОМАНДА>"
+        } else {
+            "[КОМАНДА]"
+        };
+        parts.push(sub.to_string());
         parts.push("[ПАРАМЕТРЫ]".to_string());
         return parts.join(" ");
     }

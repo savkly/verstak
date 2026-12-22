@@ -6,7 +6,7 @@ use super::Ctx;
 use crate::args::ItemCmd;
 use crate::error::{CliError, Res};
 use crate::output::{ITEMS, count, due_styled, table};
-use crate::text::{append_markdown, checkbox_line, parse_due};
+use crate::text::{checkbox_line, parse_due};
 
 /// Выполняет `item ...`.
 pub fn run(ctx: &mut Ctx<'_>, cmd: ItemCmd) -> Res<()> {
@@ -80,16 +80,19 @@ fn add(ctx: &mut Ctx<'_>, task: TaskId, text: &str, due: Option<&str>) -> Res<()
     let line = checklist::normalize_dues(&checkbox_line(text, due.as_ref()), today);
     let patch = TaskPatch {
         title: None,
-        body: Some(append_markdown(&found.body, &line)),
+        body: Some(checklist::append_block(&found.body, &line)),
     };
+    let before: Vec<ItemId> = ctx.store.items(task)?.iter().map(|i| i.id).collect();
     let updated = ctx
         .store
         .update_task(task, &patch, Some(found.revision), ctx.now)?;
+    // Новый пункт — тот, чьего номера не было до записи: в конце списка он не обязан оказаться
+    // (например, если тело заканчивалось незакрытым блоком кода).
     let added = ctx
         .store
         .items(task)?
         .into_iter()
-        .next_back()
+        .find(|i| !before.contains(&i.id))
         .ok_or_else(|| CliError::internal("Пункт не появился в задаче."))?;
     if ctx.out.json {
         return ctx.out.json(&added);

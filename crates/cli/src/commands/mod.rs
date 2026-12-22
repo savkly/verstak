@@ -103,10 +103,11 @@ pub fn card_count(view: &BoardView) -> i64 {
 
 /// Выполняет команду.
 pub fn run(command: Command, now: NaiveDateTime, env: &Env, out: &mut Out) -> Res<()> {
-    if matches!(command, Command::Info) {
-        return mac::info(out);
-    }
     let path = Store::default_path()?;
+    if matches!(command, Command::Info) {
+        // `info` — диагностика: она должна ответить, даже если база не открывается.
+        return mac::info(out, &path, &Store::open(&path).map_err(CliError::from));
+    }
     let store = Store::open(&path)?;
     let mut ctx = Ctx {
         store,
@@ -123,7 +124,7 @@ pub fn run(command: Command, now: NaiveDateTime, env: &Env, out: &mut Out) -> Re
         Command::Today { days } => agenda::today(&mut ctx, days),
         Command::Search { query } => agenda::search(&mut ctx, &query.join(" ")),
         Command::Calendar { cmd } => mac::calendar(&mut ctx, cmd),
-        Command::Sync => mac::sync(&mut ctx),
-        Command::Info => mac::info(ctx.out),
+        Command::Sync { cmd } => mac::sync(&mut ctx, cmd),
+        Command::Info => Ok(()),
     }
 }

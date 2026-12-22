@@ -29,32 +29,6 @@ pub fn checkbox_line(text: &str, due: Option<&Due>) -> String {
     }
 }
 
-fn is_list_line(line: &str) -> bool {
-    let line = line.trim_start();
-    let bullet = ["- ", "* ", "+ "].iter().any(|mark| line.starts_with(mark));
-    let digits = line.chars().take_while(char::is_ascii_digit).count();
-    bullet || (digits > 0 && line[digits..].starts_with(". "))
-}
-
-/// Дописывает markdown в конец тела: ровно один перевод строки в конце; пустая строка перед
-/// добавкой, если это не продолжение списка. Существующий текст не меняется.
-pub fn append_markdown(body: &str, addition: &str) -> String {
-    let addition = addition.trim_end_matches(['\n', '\r']);
-    if body.trim().is_empty() {
-        return format!("{addition}\n");
-    }
-    let mut result = body.trim_end_matches('\n').to_string();
-    result.push('\n');
-    let last = result.trim_end().lines().next_back().unwrap_or("");
-    let first_new = addition.lines().next().unwrap_or("");
-    if !(is_list_line(last) && is_list_line(first_new)) {
-        result.push('\n');
-    }
-    result.push_str(addition);
-    result.push('\n');
-    result
-}
-
 /// Читает текст из строки, файла или (`-`) стандартного ввода.
 pub fn read_body(inline: Option<&str>, file: Option<&str>) -> Res<Option<String>> {
     match (inline, file) {
@@ -94,34 +68,6 @@ pub fn clean_title(title: &str) -> Res<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn append_to_empty_body() {
-        assert_eq!(append_markdown("", "- [ ] a"), "- [ ] a\n");
-        assert_eq!(append_markdown("  \n", "текст"), "текст\n");
-    }
-
-    #[test]
-    fn append_after_paragraph_adds_blank_line() {
-        assert_eq!(
-            append_markdown("Заметка", "- [ ] a"),
-            "Заметка\n\n- [ ] a\n"
-        );
-    }
-
-    #[test]
-    fn append_checkbox_after_list_continues_it() {
-        assert_eq!(
-            append_markdown("- [ ] a\n- [x] b\n", "- [ ] c"),
-            "- [ ] a\n- [x] b\n- [ ] c\n"
-        );
-    }
-
-    #[test]
-    fn append_keeps_existing_text_byte_for_byte() {
-        let body = "# Заголовок\n\n```\n- [ ] в коде\n```\n";
-        assert!(append_markdown(body, "ещё").starts_with(body));
-    }
 
     #[test]
     fn checkbox_line_is_single_line_with_due() {

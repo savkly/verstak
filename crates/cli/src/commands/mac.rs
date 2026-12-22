@@ -1,13 +1,15 @@
 //! Команды, которым нужен Mac: `calendar`, `sync`, `info`.
 
-use chrono::{Days, NaiveDateTime};
+use std::path::Path;
+
+use chrono::{Days, NaiveDate, NaiveDateTime};
 use serde_json::json;
 use verstak_core::gateway::CalendarGateway;
 use verstak_core::{Access, CalendarEvent, Store, SyncReport, actions, sync};
 use verstak_macos::{Calendar, Reminders, calendar_access, reminders_access};
 
 use super::Ctx;
-use crate::args::CalendarCmd;
+use crate::args::{CalendarCmd, SyncCmd};
 use crate::error::{CliError, Res};
 use crate::output::{EVENTS, Out, count, table, weekday_short};
 
@@ -52,19 +54,39 @@ fn load_events(ctx: &Ctx<'_>, days: u32) -> Res<Vec<CalendarEvent>> {
     Ok(calendar.events(from, to)?)
 }
 
+/// Когда встреча: день и время; если конец в другой день — дата конца; многодневные
+/// «весь день» — диапазон дат.
 fn when(event: &CalendarEvent) -> String {
-    let day = format!(
-        "{} {}",
-        weekday_short(event.start.date()),
-        event.start.format("%d.%m")
-    );
+    let day = |d: NaiveDate| format!("{} {}", weekday_short(d), d.format("%d.%m"));
+    let start = event.start;
+    let end = event.end;
     if event.all_day {
-        format!("{day} весь день")
+        // Конец такого события — либо 00:00 следующего дня, либо 23:59:59 последнего.
+        let last = if end.time() == chrono::NaiveTime::MIN && end > start {
+            end.date().pred_opt().unwrap_or(end.date())
+        } else {
+            end.date()
+        };
+        return if last > start.date() {
+            format!("{} – {} весь день", day(start.date()), day(last))
+        } else {
+            format!("{} весь день", day(start.date()))
+        };
+    }
+    if end.date() == start.date() {
+        format!(
+            "{} {}–{}",
+            day(start.date()),
+            start.format("%H:%M"),
+            end.format("%H:%M")
+        )
     } else {
         format!(
-            "{day} {}–{}",
-            event.start.format("%H:%M"),
-            event.end.format("%H:%M")
+            "{} {} – {} {}",
+            day(start.date()),
+            start.format("%H:%M"),
+            day(end.date()),
+            end.format("%H:%M")
         )
     }
 }
@@ -156,18 +178,61 @@ pub fn pick_event<'a>(events: &'a [CalendarEvent], key: &str) -> Res<&'a Calenda
     }
 }
 
-/// Выполняет `sync`.
-pub fn sync(ctx: &mut Ctx<'_>) -> Res<()> {
-    let reminders = Reminders::connect()?;
-    let report = sync::sync(&mut ctx.store, &reminders, ctx.now)?;
-    if ctx.out.json {
-        return ctx.out.json(&report);
+/// Настройка: фоновая синхронизация включена (`1`). Та же, что у окна.
+const SETTING_ENABLED: &str = "reminders_sync";
+/// Настройка: время последней успешной синхронизации. Та же, что у окна.
+const SETTING_LAST_SYNC: &str = "last_sync";
+const TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
+
+/// Выполняет `sync [now|on|off]`.
+pub fn sync(ctx: &mut Ctx<'_>, cmd: Option<SyncCmd>) -> Res<()> {
+    match cmd.unwrap_or(SyncCmd::Now) {
+        SyncCmd::Now => {
+            let reminders = Reminders::connect()?;
+            let report = run_sync(ctx, &reminders)?;
+            if ctx.out.json {
+                return ctx.out.json(&report);
+            }
+            describe_report(ctx.out, &report);
+            Ok(())
+        }
+        SyncCmd::On => {
+            // Сначала доступ: настройка не должна включиться, если пользователь отказал.
+            let reminders = Reminders::connect()?;
+            ctx.store.set_setting(SETTING_ENABLED, "1")?;
+            let report = run_sync(ctx, &reminders)?;
+            if ctx.out.json {
+                return ctx.out.json(&json!({ "enabled": true, "report": report }));
+            }
+            ctx.out.line("Фоновая синхронизация включена.");
+            describe_report(ctx.out, &report);
+            Ok(())
+        }
+        SyncCmd::Off => {
+            ctx.store.set_setting(SETTING_ENABLED, "0")?;
+            if ctx.out.json {
+                return ctx.out.json(&json!({ "enabled": false }));
+            }
+            ctx.out.line("Фоновая синхронизация выключена.");
+            Ok(())
+        }
     }
-    describe_report(ctx.out, &report);
-    Ok(())
+}
+
+fn run_sync(ctx: &mut Ctx<'_>, reminders: &Reminders) -> Res<SyncReport> {
+    let report = sync::sync(&mut ctx.store, reminders, ctx.now)?;
+    if !report.skipped {
+        let stamp = ctx.now.format(TIME_FORMAT).to_string();
+        ctx.store.set_setting(SETTING_LAST_SYNC, &stamp)?;
+    }
+    Ok(report)
 }
 
 fn describe_report(out: &mut Out, report: &SyncReport) {
+    if report.skipped {
+        out.line("Синхронизация уже идёт в другом окне или процессе.");
+        return;
+    }
     let parts = [
         ("создано напоминаний", report.created),
         ("отправлено изменений", report.pushed),
@@ -196,23 +261,57 @@ fn access_text(access: Access) -> &'static str {
     }
 }
 
-/// Выполняет `info`: путь к базе и доступы, ничего не запрашивая у системы.
-pub fn info(out: &mut Out) -> Res<()> {
-    let path = Store::default_path()?;
+/// Фоновая синхронизация: включена ли и когда была последняя.
+fn sync_settings(store: &Store) -> Res<(bool, Option<NaiveDateTime>)> {
+    let enabled = store.setting(SETTING_ENABLED)?.as_deref() == Some("1");
+    let last = store
+        .setting(SETTING_LAST_SYNC)?
+        .and_then(|text| NaiveDateTime::parse_from_str(&text, TIME_FORMAT).ok());
+    Ok((enabled, last))
+}
+
+/// Выполняет `info`: путь к базе, доступы и синхронизация; у системы ничего не запрашивает.
+pub fn info(out: &mut Out, path: &Path, store: &Res<Store>) -> Res<()> {
     let reminders = reminders_access();
     let calendar = calendar_access();
+    let sync = store.as_ref().map_err(Clone::clone).and_then(sync_settings);
     if out.json {
+        let (enabled, last) = match &sync {
+            Ok((enabled, last)) => (Some(*enabled), *last),
+            Err(_) => (None, None),
+        };
         return out.json(&json!({
             "version": env!("CARGO_PKG_VERSION"),
             "db": path.display().to_string(),
             "reminders": reminders,
             "calendar": calendar,
+            "sync_enabled": enabled,
+            "last_sync": last,
+            "db_error": sync.as_ref().err().map(|e| e.message.clone()),
         }));
     }
     out.line(format!("Верстак {}", env!("CARGO_PKG_VERSION")));
     out.line(format!("База данных: {}", path.display()));
     out.line(format!("«Напоминания»: {}", access_text(reminders)));
     out.line(format!("«Календарь»: {}", access_text(calendar)));
+    match sync {
+        Ok((enabled, last)) => {
+            out.line(format!(
+                "Фоновая синхронизация: {}",
+                if enabled {
+                    "включена"
+                } else {
+                    "выключена"
+                }
+            ));
+            let last = last.map_or_else(
+                || "ещё не было".to_string(),
+                |t| t.format("%d.%m.%Y %H:%M").to_string(),
+            );
+            out.line(format!("Последняя синхронизация: {last}"));
+        }
+        Err(error) => out.line(format!("Состояние синхронизации недоступно: {error}")),
+    }
     Ok(())
 }
 
@@ -248,6 +347,42 @@ mod tests {
         assert_eq!(pick_event(&events, "a|1").unwrap().key, "a|1");
         assert_eq!(pick_event(&events, "3").unwrap_err().code, 3);
         assert_eq!(pick_event(&events, "zzz").unwrap_err().code, 3);
+    }
+
+    fn at(day: u32, h: u32, m: u32, s: u32) -> NaiveDateTime {
+        NaiveDate::from_ymd_opt(2026, 12, day)
+            .unwrap()
+            .and_hms_opt(h, m, s)
+            .unwrap()
+    }
+
+    fn ev(start: NaiveDateTime, end: NaiveDateTime, all_day: bool) -> CalendarEvent {
+        CalendarEvent {
+            start,
+            end,
+            all_day,
+            ..event("k")
+        }
+    }
+
+    #[test]
+    fn when_shows_end_date_for_overnight_events() {
+        let same = ev(at(22, 10, 0, 0), at(22, 11, 0, 0), false);
+        assert_eq!(when(&same), "вт 22.12 10:00–11:00");
+        let night = ev(at(22, 23, 0, 0), at(23, 1, 0, 0), false);
+        assert_eq!(when(&night), "вт 22.12 23:00 – ср 23.12 01:00");
+    }
+
+    #[test]
+    fn when_shows_range_for_multiday_all_day() {
+        let one = ev(at(22, 0, 0, 0), at(22, 23, 59, 59), true);
+        assert_eq!(when(&one), "вт 22.12 весь день");
+        let one_excl = ev(at(22, 0, 0, 0), at(23, 0, 0, 0), true);
+        assert_eq!(when(&one_excl), "вт 22.12 весь день");
+        let many = ev(at(22, 0, 0, 0), at(24, 23, 59, 59), true);
+        assert_eq!(when(&many), "вт 22.12 – чт 24.12 весь день");
+        let many_excl = ev(at(22, 0, 0, 0), at(25, 0, 0, 0), true);
+        assert_eq!(when(&many_excl), "вт 22.12 – чт 24.12 весь день");
     }
 
     #[test]
