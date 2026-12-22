@@ -505,8 +505,15 @@ export function createMockApi(options: MockOptions = optionsFromLocation()): Moc
         if (options.syncError)
           throw fail("external", status.last_error ?? "Синхронизация не удалась.");
         status = { ...status, last_sync: localDateTime(clock()), last_error: null };
-        return { created: 0, pushed: 0, pulled: 0, deleted: 0, unlinked: 0 };
+        return { created: 0, pushed: 0, pulled: 0, deleted: 0, unlinked: 0, skipped: false };
       }),
+
+    openExternal: (url) =>
+      run(() => {
+        window.open(url, "_blank", "noopener,noreferrer");
+      }),
+    // Вкладку браузера закрывают без спроса; в приложении этим занят `tauri.ts`.
+    onCloseRequested: () => () => {},
 
     onStoreChanged: (handler) => {
       listeners.add(handler);

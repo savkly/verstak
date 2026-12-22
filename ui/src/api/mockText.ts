@@ -82,17 +82,81 @@ function validDate(iso: string): boolean {
   return date.getFullYear() === y && date.getMonth() === m - 1 && date.getDate() === d;
 }
 
-/** «завтра 15:00» → `2026-12-26 15:00`; не срок — `null`. */
-export function parseDue(text: string, now: Date): Due | null {
-  let rest = text.trim().toLowerCase().replace(/\s+/g, " ");
-  let date: string | null = null;
-  const head = /^(\d{4}-\d{2}-\d{2})|^(сегодня|завтра|послезавтра)/.exec(rest);
-  if (head) {
-    if (head[1]) date = head[1];
-    else
-      date = isoDate(addDays(now, { сегодня: 0, завтра: 1, послезавтра: 2 }[head[2] ?? ""] ?? 0));
-    rest = rest.slice(head[0].length).replace(/^[\st]+/, "");
+const WORD_OFFSETS: Record<string, number> = { вчера: -1, сегодня: 0, завтра: 1, послезавтра: 2 };
+
+/** День недели → номер как у `Date.getDay()`. */
+const WEEKDAYS: [RegExp, number][] = [
+  [/^(?:в |во )?(?:понедельник|пн)(?=\s|$)/, 1],
+  [/^(?:в |во )?(?:вторник|вт)(?=\s|$)/, 2],
+  [/^(?:в )?(?:среду|среда|ср)(?=\s|$)/, 3],
+  [/^(?:в )?(?:четверг|чт)(?=\s|$)/, 4],
+  [/^(?:в )?(?:пятницу|пятница|пт)(?=\s|$)/, 5],
+  [/^(?:в )?(?:субботу|суббота|сб)(?=\s|$)/, 6],
+  [/^(?:в )?(?:воскресенье|вс)(?=\s|$)/, 0],
+];
+
+const MONTHS = ["янв", "фев", "мар", "апр", "ма", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+
+/** Дата без года — ближайшая не прошедшая. */
+function nearest(day: number, month: number, now: Date): string | null {
+  for (const year of [now.getFullYear(), now.getFullYear() + 1]) {
+    const iso = `${year}-${pad(month)}-${pad(day)}`;
+    if (validDate(iso) && iso >= isoDate(now)) return iso;
   }
+  return null;
+}
+
+/** Снимает с начала строки дату: возвращает ISO-день (возможно, неверный) и остаток. */
+function takeDay(rest: string, now: Date): { date: string; rest: string } | null {
+  const done = (date: string, used: string) => ({
+    date,
+    rest: rest.slice(used.length).replace(/^[\st]+/, ""),
+  });
+  const iso = /^(\d{4}-\d{2}-\d{2})(?=[\st]|$)/.exec(rest);
+  if (iso?.[1]) return done(iso[1], iso[0]);
+  const word = /^(вчера|сегодня|послезавтра|завтра)(?=\s|$)/.exec(rest);
+  if (word?.[1]) return done(isoDate(addDays(now, WORD_OFFSETS[word[1]] ?? 0)), word[0]);
+  const after = /^через (?:(\d+) )?(недел[юиь]|нед|дн(?:ей|я|ь)|день)(?=\s|$)/.exec(rest);
+  if (after) {
+    const count = after[1] === undefined ? 1 : Number(after[1]);
+    const days = after[2]?.startsWith("н") ? count * 7 : count;
+    return done(isoDate(addDays(now, days)), after[0]);
+  }
+  for (const [pattern, weekday] of WEEKDAYS) {
+    const hit = pattern.exec(rest);
+    if (hit) {
+      // Ближайший будущий день недели: сегодняшний — через неделю.
+      const ahead = ((weekday - now.getDay() + 6) % 7) + 1;
+      return done(isoDate(addDays(now, ahead)), hit[0]);
+    }
+  }
+  const dotted = /^(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?(?=\s|$)/.exec(rest);
+  if (dotted) {
+    const day = Number(dotted[1]);
+    const month = Number(dotted[2]);
+    const date = dotted[3] ? `${dotted[3]}-${pad(month)}-${pad(day)}` : nearest(day, month, now);
+    return date ? done(date, dotted[0]) : null;
+  }
+  const named = /^(\d{1,2}) ([а-я]+)(?: (\d{4}))?(?=\s|$)/.exec(rest);
+  if (named) {
+    const month = MONTHS.findIndex((prefix) => named[2]?.startsWith(prefix)) + 1;
+    if (month === 0) return null;
+    const day = Number(named[1]);
+    const date = named[3] ? `${named[3]}-${pad(month)}-${pad(day)}` : nearest(day, month, now);
+    return date ? done(date, named[0]) : null;
+  }
+  return null;
+}
+
+/**
+ * «завтра 15:00» → `2026-12-26 15:00`; не срок — `null`. Понимает ISO, «вчера/сегодня/завтра»,
+ * дни недели, «через 3 дня / неделю», «25.12», «25 декабря» и время («15:00», «в 15»).
+ */
+export function parseDue(text: string, now: Date): Due | null {
+  const input = text.trim().toLowerCase().replace(/\s+/g, " ");
+  const head = takeDay(input, now);
+  const date = head?.date ?? null;
+  const rest = head ? head.rest : input;
   let time: string | null = null;
   if (rest) {
     const full = /^(?:в )?(\d{1,2}):(\d{2})$/.exec(rest);

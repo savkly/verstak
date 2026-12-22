@@ -38,7 +38,9 @@ export interface AutosaveOptions<D extends object> {
   save: (draft: D, baseRevision: number) => Promise<SaveOutcome>;
   onChange: (state: AutosaveState) => void;
   /** Страница закрыта, а записать так и не удалось. Правки нужно показать человеку. */
-  onAbandoned?: (draft: D, error: unknown) => void;
+  onAbandoned?: (draft: D, error: unknown, baseRevision: number) => void;
+  /** Правки записаны; `revision` — новая ревизия. */
+  onSaved?: (draft: D, revision: number) => void;
 }
 
 function merge<D extends object>(older: D | null, newer: D | null): D | null {
@@ -155,13 +157,45 @@ export class Autosave<D extends object> {
     void this.backgroundFlush();
   }
 
+  /** Человек отказался от несохранённого: правки забываем, `onAbandoned` не зовём. */
+  discard(): void {
+    this.clearTimer();
+    this.pending = null;
+    this.error = null;
+    this.failures = 0;
+    if (this.status !== "saving" && this.status !== "gone") this.status = "saved";
+    this.emit();
+  }
+
+  /** Убирает одно поле из ещё не отправленных правок (например, название, которое стёрли обратно). */
+  clear(key: keyof D): void {
+    if (this.pending === null) return;
+    const rest: Partial<D> = { ...this.pending };
+    delete rest[key];
+    this.pending = Object.keys(rest).length > 0 ? (rest as D) : null;
+    if (this.pending === null && this.status === "dirty") {
+      this.clearTimer();
+      this.status = "saved";
+      this.emit();
+    }
+  }
+
+  /** Это сохранение заведомо конфликтует (правки сделаны на устаревшей ревизии). */
+  markConflict(): void {
+    this.clearTimer();
+    this.status = "conflict";
+    this.emit();
+  }
+
   /** Страница снова открыта (повторный монтаж). */
   attach(): void {
     this.released = false;
   }
 
+  /** Конец жизни (задача удалена): очередь сбрасывается. */
   dispose(): void {
     this.disposed = true;
+    this.pending = null;
     this.clearTimer();
   }
 
@@ -177,8 +211,8 @@ export class Autosave<D extends object> {
       if (attempts >= this.releasedAttempts) break;
       await new Promise((resolve) => setTimeout(resolve, this.retryDelay()));
     }
-    if (this.released && this.pending !== null) {
-      this.options.onAbandoned?.(this.pending, this.error);
+    if (this.released && !this.disposed && this.pending !== null) {
+      this.options.onAbandoned?.(this.pending, this.error, this.revision);
     }
   }
 
@@ -242,6 +276,7 @@ export class Autosave<D extends object> {
       }
       if (outcome.kind === "saved") {
         this.revision = outcome.revision;
+        this.options.onSaved?.(draft, outcome.revision);
         this.failures = 0;
         this.error = null;
         this.status = this.pending !== null ? "dirty" : "saved";

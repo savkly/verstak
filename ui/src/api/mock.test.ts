@@ -65,7 +65,24 @@ describe("mock api", () => {
     expect(await api.parseDue("2026-02-31")).toBeNull();
   });
 
-  it("переводит «@завтра» в конце чекбокса в формат хранения", async () => {
+  it("понимает дни недели, «через…», «вчера» и даты словами", async () => {
+    const api = make(); // 2026-12-21 — понедельник
+    expect(await api.parseDue("вчера")).toBe("2026-12-20");
+    expect(await api.parseDue("пт")).toBe("2026-12-25");
+    expect(await api.parseDue("в пятницу 10:00")).toBe("2026-12-25 10:00");
+    expect(await api.parseDue("понедельник")).toBe("2026-12-28");
+    expect(await api.parseDue("через неделю")).toBe("2026-12-28");
+    expect(await api.parseDue("через 3 дня")).toBe("2026-12-24");
+    expect(await api.parseDue("25 декабря")).toBe("2026-12-25");
+    expect(await api.parseDue("25 дек в 15")).toBe("2026-12-25 15:00");
+    expect(await api.parseDue("25.12")).toBe("2026-12-25");
+    expect(await api.parseDue("5 января")).toBe("2027-01-05");
+    expect(await api.parseDue("25.12.2027 9:05")).toBe("2027-12-25 09:05");
+    expect(await api.parseDue("31 февраля")).toBeNull();
+    expect(await api.parseDue("5 пудов")).toBeNull();
+  });
+
+  it("переводит «@завтра в конце чекбокса в формат хранения", async () => {
     const api = make();
     const task = await api.createTask(2, "Срок", { kind: "empty" });
     const saved = await api.updateTask(task.id, { body: "- [ ] Позвонить @завтра 15:00\n" }, 1);

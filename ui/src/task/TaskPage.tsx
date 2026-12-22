@@ -18,7 +18,10 @@ export interface TaskPageProps {
 }
 
 /** Правки, которые не удалось записать после ухода со страницы: покажем их при следующем открытии. */
-const abandonedDrafts = new Map<TaskId, { title?: string; body?: string }>();
+const abandonedDrafts = new Map<
+  TaskId,
+  { draft: { title?: string; body?: string }; revision: number }
+>();
 
 type Load =
   | { kind: "loading" }
@@ -82,8 +85,10 @@ function TaskEditor({ initial, onBack }: EditorProps) {
   const dialogs = useDialogs();
   const [task, setTask] = useState(initial);
   const stash = abandonedDrafts.get(initial.id);
-  const [title, setTitle] = useState(stash?.title ?? initial.title);
-  const [body, setBody] = useState(stash?.body ?? initial.body);
+  const [title, setTitle] = useState(stash?.draft.title ?? initial.title);
+  const [body, setBody] = useState(stash?.draft.body ?? initial.body);
+  // Последнее название, которое точно записано: к нему возвращается пустое поле.
+  const savedTitle = useRef(initial.title);
   // Меняется, когда документ нужно загрузить заново (чужая правка).
   const [generation, setGeneration] = useState(0);
   const [state, setState] = useState<AutosaveState>({
@@ -118,16 +123,25 @@ function TaskEditor({ initial, onBack }: EditorProps) {
             }
           },
           onChange: setState,
-          onAbandoned: (draft, error) => {
-            abandonedDrafts.set(initial.id, { ...abandonedDrafts.get(initial.id), ...draft });
+          onSaved: (draft) => {
+            if (draft.title !== undefined) savedTitle.current = draft.title;
+          },
+          onAbandoned: (draft, error, revision) => {
+            const previous = abandonedDrafts.get(initial.id);
+            abandonedDrafts.set(initial.id, {
+              draft: { ...previous?.draft, ...draft },
+              revision: previous?.revision ?? revision,
+            });
             const text = draft.body ?? draft.title ?? "";
-            toastsRef.current.fail(
-              error,
-              `Не удалось сохранить задачу «${initial.title}». Текст не потерян: он откроется снова вместе с задачей.`,
+            toastsRef.current.show(
+              `Не удалось сохранить задачу «${initial.title}»: ${toApiError(error).message} Текст не потерян, он откроется снова вместе с задачей.`,
+              {
+                label: "Скопировать текст",
+                onClick: () => {
+                  void navigator.clipboard?.writeText(text).catch(() => undefined);
+                },
+              },
             );
-            if (text && navigator.clipboard) {
-              void navigator.clipboard.writeText(text).catch(() => undefined);
-            }
           },
         },
         initial.revision,
@@ -139,7 +153,9 @@ function TaskEditor({ initial, onBack }: EditorProps) {
   useEffect(() => {
     if (!stash) return;
     abandonedDrafts.delete(initial.id);
-    autosave.edit(stash);
+    autosave.edit(stash.draft);
+    // Задача с тех пор изменилась: сначала решение человека, а не автозапись.
+    if (stash.revision !== initial.revision) autosave.markConflict();
   }, []);
 
   useEffect(() => {
@@ -177,6 +193,7 @@ function TaskEditor({ initial, onBack }: EditorProps) {
       };
       setTask(fresh);
       setTitle(fresh.title);
+      savedTitle.current = fresh.title;
       setBody(fresh.body);
       setGeneration((n) => n + 1);
       setIncoming(null);
@@ -208,8 +225,13 @@ function TaskEditor({ initial, onBack }: EditorProps) {
   const check = useCallback(async () => {
     try {
       const fresh = await api.task(initial.id);
+      // Ответ мог устареть, пока шёл запрос: своё сохранение уже новее него.
       const mine = autosave.state;
-      if (fresh.revision === mine.revision) return;
+      if (fresh.revision <= mine.revision) return;
+      if (autosave.busy) {
+        recheck.current = true;
+        return;
+      }
       if (mine.pending === null && mine.status === "saved") {
         applyTask(fresh);
       } else {
@@ -238,27 +260,31 @@ function TaskEditor({ initial, onBack }: EditorProps) {
     [autosave, check],
   );
 
-  const goBack = useCallback(async () => {
+  /** Можно ли уйти: всё записано, либо человек сам решил отказаться от правок. */
+  const ensureSaved = useCallback(async (): Promise<boolean> => {
     const saved = await autosave.flush();
-    if (saved || autosave.state.status === "gone") {
-      onBack(task.board_id);
-      return;
-    }
-    if (autosave.state.status === "conflict") {
-      toasts.show("Задача изменилась в другом месте. Выберите, какую версию оставить.");
-      return;
-    }
+    const current = autosave.state;
+    if (saved || current.status === "gone") return true;
+    const conflict = current.status === "conflict";
     const leave = await dialogs.confirm({
       title: "Не удалось сохранить",
-      message: `${toApiError(autosave.state.error).message} Если уйти сейчас, последние правки пропадут.`,
+      message: `${
+        conflict ? "Задача изменилась в другом месте." : toApiError(current.error).message
+      } Если уйти сейчас, последние правки пропадут.`,
       confirmLabel: "Уйти без сохранения",
       danger: true,
     });
-    if (leave) {
-      autosave.dispose();
-      onBack(task.board_id);
-    }
-  }, [autosave, dialogs, onBack, task.board_id, toasts]);
+    if (leave) autosave.discard();
+    return leave;
+  }, [autosave, dialogs]);
+  const ensureSavedRef = useRef(ensureSaved);
+  ensureSavedRef.current = ensureSaved;
+
+  useEffect(() => api.onCloseRequested(() => ensureSavedRef.current()), []);
+
+  const goBack = useCallback(async () => {
+    if (await ensureSaved()) onBack(task.board_id);
+  }, [ensureSaved, onBack, task.board_id]);
   const goBackRef = useRef(goBack);
   goBackRef.current = goBack;
 
@@ -266,6 +292,14 @@ function TaskEditor({ initial, onBack }: EditorProps) {
     const flush = () => void autosave.flush();
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey && !event.shiftKey && !event.altKey) {
+        // В редакторе Cmd+[ уменьшает вложенность списка, а не уходит со страницы.
+        if (event.target instanceof Element && event.target.closest(".ProseMirror")) {
+          if (event.key.toLowerCase() === "s") {
+            event.preventDefault();
+            flush();
+          }
+          return;
+        }
         if (event.key.toLowerCase() === "s") {
           event.preventDefault();
           flush();
@@ -324,8 +358,8 @@ function TaskEditor({ initial, onBack }: EditorProps) {
     });
     if (!ok) return;
     try {
-      autosave.dispose();
       await api.deleteTask(task.id);
+      autosave.dispose();
       onBack(task.board_id);
     } catch (error) {
       toasts.fail(error, "Не удалось удалить задачу.");
@@ -416,11 +450,13 @@ function TaskEditor({ initial, onBack }: EditorProps) {
             aria-label="Название задачи"
             onChange={(event) => {
               setTitle(event.target.value);
-              if (event.target.value.trim() !== "")
-                autosave.edit({ title: event.target.value.trim() });
+              const trimmed = event.target.value.trim();
+              // Пусто или как уже записано: отправлять нечего, а набранное ранее — снять.
+              if (trimmed === "" || trimmed === savedTitle.current) autosave.clear("title");
+              else autosave.edit({ title: trimmed });
             }}
             onBlur={() => {
-              if (title.trim() === "") setTitle(task.title);
+              if (title.trim() === "") setTitle(savedTitle.current);
             }}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.nativeEvent.isComposing) {

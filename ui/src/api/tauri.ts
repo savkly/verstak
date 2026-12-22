@@ -1,6 +1,33 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Api } from "./client";
+
+const closeGuards = new Set<() => Promise<boolean>>();
+let closeGuardInstalled = false;
+
+/**
+ * Подписка на закрытие одна на всё окно: каждый подписчик Tauri закрывает окно сам, если не
+ * возразил, и при нескольких подписках согласие одного перебило бы отказ другого.
+ */
+function installCloseGuard() {
+  if (closeGuardInstalled) return;
+  closeGuardInstalled = true;
+  getCurrentWindow()
+    .onCloseRequested(async (event) => {
+      for (const guard of closeGuards) {
+        // Ошибка обработчика не должна закрыть окно вместе с несохранённым текстом.
+        if (!(await guard().catch(() => false))) {
+          event.preventDefault();
+          return;
+        }
+      }
+    })
+    .catch((error: unknown) => {
+      closeGuardInstalled = false;
+      console.error(error);
+    });
+}
 
 export const tauriApi: Api = {
   boards: () => invoke("boards"),
@@ -38,10 +65,20 @@ export const tauriApi: Api = {
   setSyncEnabled: (enabled) => invoke("set_sync_enabled", { enabled }),
   syncNow: () => invoke("sync_now"),
 
+  openExternal: (url) => invoke("open_external", { url }),
+
   onStoreChanged: (handler) => {
     const subscription = listen("store-changed", handler);
     return () => {
       subscription.then((unlisten) => unlisten()).catch(console.error);
+    };
+  },
+
+  onCloseRequested: (handler) => {
+    closeGuards.add(handler);
+    installCloseGuard();
+    return () => {
+      closeGuards.delete(handler);
     };
   },
 };

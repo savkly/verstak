@@ -76,6 +76,14 @@ export interface Api {
   setSyncEnabled(enabled: boolean): Promise<SyncStatus>;
   syncNow(): Promise<SyncReport>;
 
-  /** Данные изменились не из этого окна. Возвращает функцию отписки. */
+  /** Открывает ссылку системным приложением. Только `http`, `https`, `mailto`, `tel`. */
+  openExternal(url: string): Promise<void>;
+
+  /** Данные изменились, в том числе из этого же окна. Возвращает функцию отписки. */
   onStoreChanged(handler: () => void): () => void;
+  /**
+   * Окно закрывают или приложение завершают. Окно ждёт ответа: `true` — можно закрывать,
+   * `false` — остаться. Возвращает функцию отписки.
+   */
+  onCloseRequested(handler: () => Promise<boolean>): () => void;
 }

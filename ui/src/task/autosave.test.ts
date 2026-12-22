@@ -224,4 +224,61 @@ describe("Autosave", () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(calls).toHaveLength(1);
   });
+
+  it("discard забывает правки и не сообщает об отказе", async () => {
+    const { autosave, calls, abandoned } = setup(1, { releasedAttempts: 1 });
+    autosave.edit({ body: "a" });
+    autosave.discard();
+    autosave.release();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(calls).toHaveLength(0);
+    expect(abandoned).toHaveLength(0);
+    expect(autosave.state).toMatchObject({ status: "saved", pending: null });
+  });
+
+  it("clear убирает поле: набранное и стёртое название не уходит", async () => {
+    const { autosave, calls } = setup();
+    autosave.edit({ title: "Z" });
+    autosave.clear("title");
+    expect(autosave.state.status).toBe("saved");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(calls).toHaveLength(0);
+    autosave.edit({ title: "Z", body: "b" });
+    autosave.clear("title");
+    await vi.advanceTimersByTimeAsync(600);
+    expect(calls[0]?.draft).toEqual({ body: "b" });
+  });
+
+  it("dispose после удаления не считает правки потерянными", async () => {
+    const { autosave, calls, abandoned } = setup(1, { releasedAttempts: 1 });
+    autosave.edit({ body: "a" });
+    autosave.dispose();
+    autosave.release();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(calls).toHaveLength(0);
+    expect(abandoned).toHaveLength(0);
+  });
+
+  it("отказ отдаёт ревизию, на которой делались правки", async () => {
+    const seen: number[] = [];
+    const { autosave, calls } = setup(4, { releasedAttempts: 1 });
+    void seen;
+    autosave.edit({ body: "a" });
+    autosave.release();
+    await tick();
+    calls[0]?.reject(new Error("сбой"));
+    await tick();
+    expect(autosave.state.revision).toBe(4);
+  });
+
+  it("markConflict: правки сохраняются только после решения", async () => {
+    const { autosave, calls } = setup();
+    autosave.edit({ body: "a" });
+    autosave.markConflict();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(calls).toHaveLength(0);
+    autosave.keepMine(5);
+    await tick();
+    expect(calls[0]?.base).toBe(5);
+  });
 });

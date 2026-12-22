@@ -9,6 +9,7 @@ import { table } from "@milkdown/crepe/feature/table";
 import { toolbar } from "@milkdown/crepe/feature/toolbar";
 import { Plugin } from "@milkdown/kit/prose/state";
 import { $prose } from "@milkdown/kit/utils";
+import { createCheckboxA11yPlugin } from "./checkboxA11y";
 import { codeLanguages, codeTheme } from "./codeLanguages";
 import { createDuePlugin, type DueHost } from "./due/plugin";
 import { ruLocale } from "./locale";
@@ -76,6 +77,7 @@ export function createEditor(options: CreateEditorOptions): CrepeBuilder {
     .config(configureMarkdown)
     .use(verstakMarkdownRemark)
     .use($prose(() => createDuePlugin(options.host)))
+    .use($prose(() => createCheckboxA11yPlugin()))
     .use(changed);
 
   return crepe;

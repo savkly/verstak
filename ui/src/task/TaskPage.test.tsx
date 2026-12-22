@@ -120,4 +120,34 @@ describe("TaskPage", () => {
     await waitFor(() => expect(onBack).toHaveBeenCalled());
     expect((await mock.task(task.id)).body).toBe("до ухода");
   });
+
+  it("запоздавший старый ответ не откатывает собственное сохранение", async () => {
+    const task = await firstTask();
+    open(task.id);
+    await screen.findByLabelText("тело");
+    // Чтение, начатое до сохранения, придёт уже после него.
+    const realTask = mock.task.bind(mock);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let first = true;
+    mock.task = async (id) => {
+      const snapshot = await realTask(id);
+      if (!first) return snapshot;
+      first = false;
+      await gate;
+      return snapshot;
+    };
+    act(() => mock.emitChange());
+    fireEvent.change(body(), { target: { value: "моё свежее" } });
+    await waitFor(async () => expect((await realTask(task.id)).body).toBe("моё свежее"), {
+      timeout: 3000,
+    });
+    await screen.findByText("Сохранено");
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(body().value).toBe("моё свежее");
+    expect(screen.queryByText("Задача изменилась в другом месте")).toBeNull();
+  });
 });

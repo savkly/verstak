@@ -4,6 +4,8 @@ import { Selection } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Due } from "../api";
+import { api } from "../api";
+import { useToasts } from "../shared/toasts";
 import { createEditor } from "./crepe";
 import { DuePopover } from "./due/DuePopover";
 import { DueSuggest, type SuggestKeyHandler } from "./due/DueSuggest";
@@ -16,6 +18,7 @@ import {
   type SuggestState,
   setDue,
 } from "./due/plugin";
+import { externalUrl } from "./links";
 import "./editor.css";
 
 export interface MarkdownEditorProps {
@@ -50,6 +53,9 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
   const { initialValue, label, autoFocus, placeholder = "Пишите здесь…" } = props;
   const wrapperRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const toasts = useToasts();
+  const toastsRef = useRef(toasts);
+  toastsRef.current = toasts;
   const latest = useRef(props);
   latest.current = props;
 
@@ -148,6 +154,35 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
       void ready.then(() => crepe.destroy()).catch(() => undefined);
     };
     // Начальный текст читается один раз: чтобы загрузить другой, меняют `key`.
+  }, []);
+
+  // Ссылка никогда не уводит окно приложения: разрешённые схемы открывает система.
+  useEffect(() => {
+    const container = wrapperRef.current;
+    if (!container) return;
+    const onLink = (event: MouseEvent) => {
+      const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
+      if (!link) return;
+      event.preventDefault();
+      // В тексте простой клик ставит курсор; открывают Cmd/Ctrl+клик и средняя кнопка.
+      // Ссылка во всплывающей подсказке для того и нужна — открывается обычным кликом.
+      const opens =
+        link.closest(".milkdown-link-preview") !== null ||
+        event.button === 1 ||
+        event.metaKey ||
+        event.ctrlKey;
+      const url = externalUrl(link.getAttribute("href"));
+      if (!opens || !url) return;
+      api.openExternal(url).catch((error: unknown) => {
+        toastsRef.current.fail(error, "Не удалось открыть ссылку.");
+      });
+    };
+    container.addEventListener("click", onLink, true);
+    container.addEventListener("auxclick", onLink, true);
+    return () => {
+      container.removeEventListener("click", onLink, true);
+      container.removeEventListener("auxclick", onLink, true);
+    };
   }, []);
 
   const closePopover = useCallback(() => {
