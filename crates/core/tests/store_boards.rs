@@ -547,3 +547,34 @@ fn deleting_task_column_or_board_leaves_tombstones() {
     store.clear_tombstone("R1").expect("очистка");
     assert_eq!(store.tombstones().expect("tombstones"), ["R0", "R2"]);
 }
+
+#[test]
+fn delete_column_with_tasks_removes_tasks_leaves_tombstones_and_keeps_last() {
+    use verstak_core::gateway::ReminderState;
+    let mut store = Store::open_in_memory().expect("база");
+    let (b, cols) = board(&mut store, "Д");
+    let task = store
+        .create_task(&new_task(cols[1], "з", "- [ ] шаг @2026-12-25"), now())
+        .expect("задача");
+    let item = store.items(task.id).expect("чекбоксы")[0].clone();
+    let state = ReminderState {
+        title: "шаг".into(),
+        due: item.due,
+        done: false,
+    };
+    store.link_reminder(item.id, "R1", &state).expect("связь");
+    let keep = add(&mut store, cols[0], "остаётся");
+
+    store.delete_column_with_tasks(cols[1]).expect("удаление");
+    assert!(matches!(store.task(task.id), Err(Error::NotFound(_))));
+    assert_eq!(store.tombstones().expect("tombstones"), ["R1"]);
+    assert_eq!(store.board_view(b).expect("вид").columns.len(), 2);
+    assert_eq!(store.task(keep).expect("задача").title, "остаётся");
+
+    store.delete_column_with_tasks(cols[2]).expect("удаление");
+    let err = store
+        .delete_column_with_tasks(cols[0])
+        .expect_err("последняя колонка");
+    assert!(matches!(err, Error::Invalid(_)), "{err:?}");
+    assert!(store.task(keep).is_ok(), "ничего не удалено");
+}

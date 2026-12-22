@@ -371,7 +371,10 @@ fn concurrent_sync_returns_empty_report() {
     assert!(held.is_some());
     assert_eq!(
         sync(&mut second, &gateway, now()).unwrap(),
-        SyncReport::default()
+        SyncReport {
+            skipped: true,
+            ..SyncReport::default()
+        }
     );
     assert!(gateway.titles().is_empty());
     drop(held);

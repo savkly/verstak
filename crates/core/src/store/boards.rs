@@ -278,6 +278,15 @@ impl Store {
 
     /// Удаляет пустую колонку; непустую или последнюю — `Error::Invalid`.
     pub fn delete_column(&mut self, id: ColumnId) -> Result<()> {
+        self.remove_column(id, false)
+    }
+
+    /// Удаляет колонку вместе с задачами одной транзакцией; последнюю колонку доски — `Error::Invalid`.
+    pub fn delete_column_with_tasks(&mut self, id: ColumnId) -> Result<()> {
+        self.remove_column(id, true)
+    }
+
+    fn remove_column(&mut self, id: ColumnId, with_tasks: bool) -> Result<()> {
         let tx = self.write_tx()?;
         let column = load_column(&tx, id)?;
         let tasks: i64 = tx.query_row(
@@ -285,7 +294,7 @@ impl Store {
             [id.0],
             |r| r.get(0),
         )?;
-        if tasks > 0 {
+        if tasks > 0 && !with_tasks {
             return Err(Error::Invalid(format!(
                 "В колонке «{}» есть задачи ({tasks}). Перенесите или удалите их, затем удалите колонку.",
                 column.name
@@ -303,6 +312,7 @@ impl Store {
                     .into(),
             ));
         }
+        // Каскад удаляет задачи и чекбоксы; напоминания помечает триггер.
         tx.execute("DELETE FROM columns WHERE id = ?1", [id.0])?;
         set_column_positions(&tx, &rest)?;
         tx.commit()?;

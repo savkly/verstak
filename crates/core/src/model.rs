@@ -318,4 +318,6 @@ pub struct SyncReport {
     pub deleted: usize,
     /// Отвязано: пользователь удалил напоминание.
     pub unlinked: usize,
+    /// Не выполнялась: её уже ведёт другой процесс.
+    pub skipped: bool,
 }

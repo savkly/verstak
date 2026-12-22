@@ -139,6 +139,8 @@ export interface SyncReport {
   pulled: number;
   deleted: number;
   unlinked: number;
+  /** Не выполнялась: её уже ведёт другой процесс. */
+  skipped: boolean;
 }
 
 export interface SyncStatus {

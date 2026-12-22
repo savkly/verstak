@@ -82,7 +82,7 @@ fn merge(local: &ReminderState, remote: &ReminderState, snapshot: &ReminderState
 
 /// Проводит полную двустороннюю синхронизацию.
 ///
-/// Если её уже выполняет другой процесс, возвращает пустой отчёт. Ошибка на одном напоминании не
+/// Если её уже выполняет другой процесс, возвращает отчёт с `skipped`. Ошибка на одном напоминании не
 /// портит остальные: состояние каждого сохраняется сразу, повторный запуск продолжает работу.
 /// Сначала удаляются напоминания исчезнувших чекбоксов, потом обходятся чекбоксы; при ошибках
 /// возвращается первая из них, когда обработано всё остальное.
@@ -92,7 +92,10 @@ pub fn sync(
     now: NaiveDateTime,
 ) -> Result<SyncReport> {
     let Some(_lock) = store.try_sync_lock()? else {
-        return Ok(SyncReport::default());
+        return Ok(SyncReport {
+            skipped: true,
+            ..SyncReport::default()
+        });
     };
     let mut report = SyncReport::default();
     let mut first_error: Option<Error> = None;

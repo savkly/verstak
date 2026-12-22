@@ -198,6 +198,55 @@ pub fn parse(body: &str) -> Vec<ParsedItem> {
         .collect()
 }
 
+/// Дописывает markdown в конец тела, не меняя существующий текст.
+///
+/// Между старым и новым — одна граница: чекбокс после чекбокса без пустой строки, иначе с пустой.
+/// Переводы строк берутся из тела (`\r\n`, если они там есть). Незакрытое ограждение кода
+/// (` ``` ` или `~~~`) сначала закрывается тем же символом и длиной, иначе добавленный чекбокс
+/// попал бы внутрь блока. Результат заканчивается переводом строки.
+pub fn append_block(body: &str, addition: &str) -> String {
+    let eol = if body.contains("\r\n") { "\r\n" } else { "\n" };
+    let addition = addition.replace("\r\n", "\n");
+    let addition = addition.trim_end_matches('\n').replace('\n', eol);
+    if body.is_empty() {
+        return format!("{addition}{eol}");
+    }
+    let mut out = body.to_owned();
+    if !out.ends_with('\n') {
+        out.push_str(eol);
+    }
+    // Состояние ограждения после последней строки тела.
+    let mut fence: Option<(u8, usize)> = None;
+    for raw in body.split_inclusive('\n') {
+        let (content, _) = split_eol(raw);
+        let trimmed = content.trim_start_matches([' ', '\t']);
+        match fence {
+            Some(open) if closes_fence(trimmed, open) => fence = None,
+            Some(_) => {}
+            None => fence = open_fence(trimmed),
+        }
+    }
+    let mut last_is_checkbox = false;
+    if let Some((ch, len)) = fence {
+        out.push_str(&String::from_utf8_lossy(&vec![ch; len]));
+        out.push_str(eol);
+    } else if let Some(raw) = out.split_inclusive('\n').next_back() {
+        let (content, _) = split_eol(raw);
+        last_is_checkbox = lex(content).is_some();
+    }
+    let first = addition.lines().next().unwrap_or("");
+    let ends_blank = out
+        .split_inclusive('\n')
+        .next_back()
+        .is_some_and(|l| split_eol(l).0.trim().is_empty());
+    if !ends_blank && !(last_is_checkbox && lex(first).is_some()) {
+        out.push_str(eol);
+    }
+    out.push_str(&addition);
+    out.push_str(eol);
+    out
+}
+
 /// Заменяет чекбокс в строке `item.line` на новое состояние, сохраняя отступ и маркер.
 pub fn rewrite(body: &str, item: &ParsedItem) -> Result<String> {
     if item.text.contains(['\n', '\r']) {
