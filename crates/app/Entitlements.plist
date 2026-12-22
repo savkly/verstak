@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Приложение подписывается с усиленной средой выполнения (hardened runtime). В ней доступ
+  к «Календарю» и «Напоминаниям» (EventKit) разрешён только с этим ключом: без него macOS
+  отказывает молча — не показывает запрос и не вносит «Верстак» в список
+  «Конфиденциальность и безопасность → Календари».
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.personal-information.calendars</key>
+	<true/>
+</dict>
+</plist>

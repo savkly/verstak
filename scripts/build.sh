@@ -37,6 +37,14 @@ CLI="$TARGET_DIR/release/verstak"
 [[ -d "$BUNDLE" ]] || { echo "Не нашёл $BUNDLE" >&2; exit 1; }
 [[ -x "$CLI" ]] || { echo "Не нашёл $CLI" >&2; exit 1; }
 
+# Без этого ключа macOS молча отказывает в доступе к «Календарю»: нет ни запроса, ни строки
+# в настройках конфиденциальности. Проверяем подпись, чтобы такая сборка не ушла в dist.
+if ! codesign -d --entitlements - "$BUNDLE" 2>/dev/null \
+  | grep -q "com.apple.security.personal-information.calendars"; then
+  echo "В подписи $APP_NAME нет доступа к «Календарю» (crates/app/Entitlements.plist)." >&2
+  exit 1
+fi
+
 mkdir -p "$DIST"
 rm -rf "$DIST/$APP_NAME" "$DIST/verstak"
 # ditto сохраняет подпись и расширенные атрибуты бандла.
