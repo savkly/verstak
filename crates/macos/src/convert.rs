@@ -88,9 +88,21 @@ pub(crate) fn unix_to_local(seconds: f64) -> Option<NaiveDateTime> {
         .map(|utc| utc.with_timezone(&chrono::Local).naive_local())
 }
 
-/// Ключ конкретного повторения встречи: `<идентификатор>|<начало ISO>`.
-pub(crate) fn event_key(identifier: &str, start: NaiveDateTime) -> String {
-    format!("{identifier}|{}", start.format("%Y-%m-%dT%H:%M:%S"))
+/// Ключ конкретного повторения встречи: `<идентификатор>|<начало>`.
+///
+/// Начало — в UTC с `Z` (`2026-12-25T12:00:00Z`), чтобы ключ не менялся при смене пояса. У события
+/// на весь день — просто местная дата (`2026-12-25`): оно не привязано к поясу.
+pub(crate) fn event_key(
+    identifier: &str,
+    start_seconds: f64,
+    start_local: NaiveDateTime,
+    all_day: bool,
+) -> Option<String> {
+    if all_day {
+        return Some(format!("{identifier}|{}", start_local.format("%Y-%m-%d")));
+    }
+    let utc = chrono::DateTime::from_timestamp(start_seconds.floor() as i64, 0)?;
+    Some(format!("{identifier}|{}", utc.format("%Y-%m-%dT%H:%M:%SZ")))
 }
 
 /// Подпись участника: имя, а если его нет — адрес из `mailto:`. Пустое — `None`.
@@ -220,9 +232,18 @@ mod tests {
     }
 
     #[test]
-    fn key_has_identifier_and_iso_start() {
-        let start = date(2026, 12, 25).and_hms_opt(9, 5, 0).expect("время");
-        assert_eq!(event_key("ABC:123", start), "ABC:123|2026-12-25T09:05:00");
+    fn key_has_identifier_and_utc_start() {
+        let local = date(2026, 12, 25).and_hms_opt(9, 5, 0).expect("время");
+        // 2026-12-25T12:00:00Z
+        let key = event_key("ABC:123", 1_798_200_000.0, local, false);
+        assert_eq!(key.as_deref(), Some("ABC:123|2026-12-25T12:00:00Z"));
+    }
+
+    #[test]
+    fn all_day_key_is_date_only() {
+        let local = date(2026, 12, 25).and_hms_opt(0, 0, 0).expect("время");
+        let key = event_key("ABC", 1_798_156_800.0, local, true);
+        assert_eq!(key.as_deref(), Some("ABC|2026-12-25"));
     }
 
     #[test]

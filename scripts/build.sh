@@ -47,3 +47,5 @@ echo
 echo "Готово:"
 echo "  $DIST/$APP_NAME"
 echo "  $DIST/verstak"
+echo
+echo "Подпись локальная: после пересборки macOS может снова спросить доступ к Напоминаниям и Календарю."

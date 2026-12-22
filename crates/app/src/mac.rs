@@ -86,9 +86,16 @@ pub(crate) async fn set_sync_enabled(
     state: State<'_, AppState>,
     enabled: bool,
 ) -> CmdResult<SyncStatus> {
-    // Ожидание доступа идёт в рабочем потоке синхронизации; мьютекс базы не занят.
-    let sync = Arc::clone(&state.sync);
-    blocking(move || sync.set_enabled(enabled)).await?;
+    if enabled {
+        // Ожидание доступа идёт в рабочем потоке синхронизации; мьютекс базы не занят.
+        let sync = Arc::clone(&state.sync);
+        blocking(move || sync.enable()).await?;
+    } else {
+        // Выключение не ждёт рабочий поток: настройка пишется сразу.
+        state
+            .sync
+            .disable(|| state.with_store(|store| store.set_setting(SETTING_ENABLED, "0")))?;
+    }
     status(&state)
 }
 

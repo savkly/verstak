@@ -42,14 +42,18 @@ pub(crate) struct SyncStatus {
 enum Request {
     /// Синхронизировать сейчас, при необходимости запросив доступ.
     Now(Sender<Result<SyncReport>>),
-    /// Включить или выключить; включение запрашивает доступ и сразу синхронизирует.
-    SetEnabled(bool, Sender<Result<()>>),
+    /// Включить: запросить доступ, сохранить настройку и сразу синхронизировать. Число — поколение
+    /// выключений на момент запроса: если оно выросло, пока ждали доступ, настройку не включаем.
+    Enable(u64, Sender<Result<()>>),
 }
 
 /// Дверь к рабочему потоку синхронизации.
 pub(crate) struct SyncHandle {
     requests: Sender<Request>,
     info: Arc<Mutex<SyncInfo>>,
+    /// Поколение выключений. Мьютекс связывает «проверить поколение и записать `1`» с «увеличить
+    /// поколение и записать `0`», чтобы они не перемешались.
+    disabled: Arc<Mutex<u64>>,
 }
 
 impl SyncHandle {
@@ -64,11 +68,17 @@ impl SyncHandle {
             last_error: None,
         }));
         let (requests, inbox) = mpsc::channel();
+        let disabled = Arc::new(Mutex::new(0));
         let worker_info = Arc::clone(&info);
+        let worker_disabled = Arc::clone(&disabled);
         thread::Builder::new()
             .name("reminders-sync".into())
-            .spawn(move || run(store, &inbox, &worker_info))?;
-        Ok(Self { requests, info })
+            .spawn(move || run(store, &inbox, &worker_info, &worker_disabled))?;
+        Ok(Self {
+            requests,
+            info,
+            disabled,
+        })
     }
 
     pub(crate) fn info(&self) -> SyncInfo {
@@ -86,11 +96,20 @@ impl SyncHandle {
         answer.recv().map_err(|_| stopped())?
     }
 
-    /// Включает или выключает фоновую синхронизацию. Блокирует, как и [`Self::sync_now`].
-    pub(crate) fn set_enabled(&self, enabled: bool) -> Result<()> {
+    /// Включает фоновую синхронизацию. Блокирует, как и [`Self::sync_now`].
+    pub(crate) fn enable(&self) -> Result<()> {
+        let generation = *lock_generation(&self.disabled);
         let (reply, answer) = mpsc::channel();
-        self.send(Request::SetEnabled(enabled, reply))?;
+        self.send(Request::Enable(generation, reply))?;
         answer.recv().map_err(|_| stopped())?
+    }
+
+    /// Выключает: `write` записывает настройку `0` сразу, минуя рабочий поток (он может ждать
+    /// ответа на запрос доступа), а уже начатое включение после этого ничего не включит.
+    pub(crate) fn disable<T>(&self, write: impl FnOnce() -> T) -> T {
+        let mut generation = lock_generation(&self.disabled);
+        *generation += 1;
+        write()
     }
 
     fn send(&self, request: Request) -> Result<()> {
@@ -102,11 +121,15 @@ fn stopped() -> Error {
     Error::External("служба синхронизации остановилась — перезапустите «Верстак»".into())
 }
 
+fn lock_generation(generation: &Mutex<u64>) -> std::sync::MutexGuard<'_, u64> {
+    generation.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn lock(info: &Mutex<SyncInfo>) -> std::sync::MutexGuard<'_, SyncInfo> {
     info.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn run(mut store: Store, inbox: &Receiver<Request>, info: &Mutex<SyncInfo>) {
+fn run(mut store: Store, inbox: &Receiver<Request>, info: &Mutex<SyncInfo>, disabled: &Mutex<u64>) {
     let mut scheduler = Scheduler::new(Instant::now(), store.data_version().ok());
     loop {
         match inbox.recv_timeout(TICK) {
@@ -116,8 +139,8 @@ fn run(mut store: Store, inbox: &Receiver<Request>, info: &Mutex<SyncInfo>) {
                 // Окно могло закрыться, не дождавшись ответа — тогда отвечать некому.
                 let _ = reply.send(result);
             }
-            Ok(Request::SetEnabled(enabled, reply)) => {
-                let result = set_enabled(&mut store, info, enabled);
+            Ok(Request::Enable(generation, reply)) => {
+                let result = enable(&mut store, info, disabled, generation);
                 scheduler.ran(Instant::now());
                 // См. выше: получателя уже может не быть.
                 let _ = reply.send(result);
@@ -132,24 +155,36 @@ fn background_tick(store: &mut Store, info: &Mutex<SyncInfo>, scheduler: &mut Sc
     let now = Instant::now();
     let due = scheduler.tick(now, store.data_version().ok());
     // Без явного включения и уже выданного доступа фон молчит и ничего не спрашивает.
-    let enabled = matches!(store.setting(SETTING_ENABLED), Ok(Some(value)) if value == "1");
-    if due && enabled && reminders_access() == Access::Granted {
+    if due && is_enabled(store) && reminders_access() == Access::Granted {
         // Ошибка запоминается в `last_error` внутри `sync_once`; отчёт фону не нужен.
         let _ = sync_once(store, info);
         scheduler.ran(Instant::now());
     }
 }
 
-fn set_enabled(store: &mut Store, info: &Mutex<SyncInfo>, enabled: bool) -> Result<()> {
-    if !enabled {
-        return store.set_setting(SETTING_ENABLED, "0");
-    }
+fn enable(
+    store: &mut Store,
+    info: &Mutex<SyncInfo>,
+    disabled: &Mutex<u64>,
+    generation: u64,
+) -> Result<()> {
     // Проверяем доступ до того, как что-либо сохранить: отказ не включает настройку.
     with_pool(|| Reminders::connect().map(drop))?;
-    store.set_setting(SETTING_ENABLED, "1")?;
+    {
+        let current = lock_generation(disabled);
+        if *current != generation {
+            // Пока ждали доступ, пользователь выключил синхронизацию — его решение главнее.
+            return Ok(());
+        }
+        store.set_setting(SETTING_ENABLED, "1")?;
+    }
     // Сбой самой синхронизации виден в `last_error`; включение от него не отменяется.
     let _ = sync_once(store, info);
     Ok(())
+}
+
+fn is_enabled(store: &Store) -> bool {
+    matches!(store.setting(SETTING_ENABLED), Ok(Some(value)) if value == "1")
 }
 
 fn sync_once(store: &mut Store, info: &Mutex<SyncInfo>) -> Result<SyncReport> {
@@ -157,6 +192,8 @@ fn sync_once(store: &mut Store, info: &Mutex<SyncInfo>) -> Result<SyncReport> {
     let result =
         with_pool(|| Reminders::connect().and_then(|gateway| sync::sync(store, &gateway, now)));
     match &result {
+        // Синхронизацию ведёт другой процесс: ничего не сделали, `last_sync` не трогаем.
+        Ok(report) if report.skipped => {}
         Ok(_) => {
             let stamp = now.format(TIME_FORMAT).to_string();
             let saved = store.set_setting(SETTING_LAST_SYNC, &stamp);

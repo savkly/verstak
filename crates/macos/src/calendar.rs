@@ -50,7 +50,8 @@ fn convert_event(event: &EKEvent) -> Option<CalendarEvent> {
 
     // SAFETY: читаем свойства живого объекта.
     let (start, end) = unsafe { (event.startDate(), event.endDate()) };
-    let start = convert::unix_to_local(start.timeIntervalSince1970())?;
+    let start_seconds = start.timeIntervalSince1970();
+    let start = convert::unix_to_local(start_seconds)?;
     let end = convert::unix_to_local(end.timeIntervalSince1970())?;
 
     // SAFETY: читаем свойства живого объекта.
@@ -88,7 +89,7 @@ fn convert_event(event: &EKEvent) -> Option<CalendarEvent> {
     };
 
     Some(CalendarEvent {
-        key: convert::event_key(&identifier, start),
+        key: convert::event_key(&identifier, start_seconds, start, all_day)?,
         title,
         start,
         end,
